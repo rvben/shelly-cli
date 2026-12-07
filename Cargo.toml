@@ -17,7 +17,7 @@ categories = ["command-line-utilities", "network-programming"]
 anyhow = "1.0.105"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["full"] }
 ipnet = "2"
 futures = "0.3"
