@@ -159,6 +159,21 @@ fn gen1(device: &mut Value, path: &str, query: &str) -> Option<Value> {
         .map(|(key, value)| (decode(key), decode(value)))
         .collect();
 
+    match path {
+        "shelly" => {
+            return Some(json!({
+                "type": "SHSW-1", "mac": "AABBCCDDEEFF", "auth": false, "fw": "1.0.0",
+                "num_outputs": device["relays"].as_array()?.len(),
+            }));
+        }
+        "status" => return Some(json!({ "update": device["update"] })),
+        "ota" => {
+            device["updates"].as_array_mut()?.push(json!(query));
+            return Some(json!({ "status": "updating" }));
+        }
+        _ => {}
+    }
+
     if path == "settings" {
         for (key, value) in query {
             if let Some(slot) = device["settings"].get_mut(&key) {

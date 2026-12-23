@@ -521,3 +521,28 @@ fn a_switch_setting_refuses_anything_but_true_or_false() {
         false
     );
 }
+
+#[test]
+fn gen1_values_with_url_characters_arrive_whole() {
+    let setup = Setup::new(vec![(A, relay("Porch", false))], &[(A, "Porch")]);
+    let name = || setup.fake.device(A)["settings"]["name"].clone();
+
+    for value in [
+        "Tom&Jerry #1",
+        "1+1 = 2",
+        "50% on?",
+        "a&eco_mode_enabled=true",
+    ] {
+        setup.run(&["config", "set", "name", value, "--host", A]);
+        assert_eq!(name(), value);
+
+        let file = setup.home.path().join("backup.json");
+        std::fs::write(file, json!({ "config": { "name": value } }).to_string()).unwrap();
+        setup
+            .fake
+            .edit(A, |device| device["settings"]["name"] = json!("changed"));
+        setup.run(&["restore", "backup.json", "-n", "Porch", "--yes"]);
+        assert_eq!(name(), value);
+    }
+    assert_eq!(setup.fake.device(A)["settings"]["eco_mode_enabled"], false);
+}

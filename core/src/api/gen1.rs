@@ -40,8 +40,14 @@ impl Gen1Device {
     }
 
     async fn get_json(&self, path: &str) -> Result<serde_json::Value> {
+        self.get_json_with(path, &[]).await
+    }
+
+    /// Request `path` with `query` appended, percent-encoded. Anything that
+    /// did not come from this module belongs in `query`, never in `path`.
+    async fn get_json_with(&self, path: &str, query: &[(&str, &str)]) -> Result<serde_json::Value> {
         let url = self.url(path);
-        let mut req = self.client.get(&url);
+        let mut req = self.client.get(&url).query(query);
         if let Some(ref password) = self.password {
             req = req.basic_auth("admin", Some(password));
         }
@@ -181,9 +187,9 @@ impl Gen1Device {
 
     pub async fn config_set(&self, key: &str, value: &str) -> Result<serde_json::Value> {
         let param = match key {
-            "name" => ("name", value.to_string()),
-            "eco_mode" => ("eco_mode_enabled", value.to_string()),
-            "led_status_disable" => ("led_status_disable", value.to_string()),
+            "name" => ("name", value),
+            "eco_mode" => ("eco_mode_enabled", value),
+            "led_status_disable" => ("led_status_disable", value),
             _ => {
                 return Err(Error::Unsupported {
                     message: format!(
@@ -192,8 +198,7 @@ impl Gen1Device {
                 });
             }
         };
-        self.get_json(&format!("/settings?{}={}", param.0, param.1))
-            .await
+        self.get_json_with("/settings", &[param]).await
     }
 
     pub async fn schedule_list(&self) -> Result<serde_json::Value> {
@@ -248,9 +253,9 @@ impl Gen1Device {
 
             // Only restore simple scalar values via /settings?key=value
             match value {
-                serde_json::Value::String(s) => params.push(format!("{key}={s}")),
-                serde_json::Value::Bool(b) => params.push(format!("{key}={b}")),
-                serde_json::Value::Number(n) => params.push(format!("{key}={n}")),
+                serde_json::Value::String(s) => params.push((key.as_str(), s.clone())),
+                serde_json::Value::Bool(b) => params.push((key.as_str(), b.to_string())),
+                serde_json::Value::Number(n) => params.push((key.as_str(), n.to_string())),
                 _ => {
                     if NESTED_KEYS.contains(&key.as_str()) {
                         report.not_restored.push(key.clone());
@@ -260,8 +265,11 @@ impl Gen1Device {
         }
 
         if !params.is_empty() {
-            let query = params.join("&");
-            self.get_json(&format!("/settings?{query}")).await?;
+            let query: Vec<(&str, &str)> = params
+                .iter()
+                .map(|(key, value)| (*key, value.as_str()))
+                .collect();
+            self.get_json_with("/settings", &query).await?;
             report.restored.push("settings".to_string());
         }
 
@@ -269,18 +277,7 @@ impl Gen1Device {
     }
 
     pub async fn set_name(&self, name: &str) -> Result<()> {
-        let url = self.url("/settings");
-        let mut req = self.client.get(&url).query(&[("name", name)]);
-        if let Some(ref password) = self.password {
-            req = req.basic_auth("admin", Some(password));
-        }
-        let resp = req.send().await?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(error::status_error(status, &url, &body));
-        }
+        self.get_json_with("/settings", &[("name", name)]).await?;
         Ok(())
     }
 }
