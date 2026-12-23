@@ -757,3 +757,16 @@ fn one_device_commands_refuse_a_group_of_several() {
     setup.run(&["config", "set", "eco_mode", "false", "-g", "porch-only"]);
     assert_eq!(setup.fake.device(B)["settings"]["eco_mode_enabled"], false);
 }
+
+#[test]
+fn a_group_matching_no_device_is_invalid_input() {
+    let setup = three_devices();
+    setup.run(&["group", "add", "nobody", "Cellar"]);
+
+    let (code, error) = setup.refuse(&["info", "-g", "nobody"]);
+    assert_eq!(
+        (code, &error["kind"]),
+        (1, &json!("invalid_input")),
+        "{error}"
+    );
+}
