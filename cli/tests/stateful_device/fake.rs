@@ -118,14 +118,17 @@ fn serve(stream: TcpStream, lan: &Mutex<Lan>) {
                 .and_then(|(host, path)| {
                     let (path, query) = path.split_once('?').unwrap_or((path, ""));
                     let device = lan.devices.get_mut(host)?;
-                    if device["gen"] == 1 {
-                        gen1(device, path, query)
+                    if device["down"] == true {
+                        Some(Err(()))
+                    } else if device["gen"] == 1 {
+                        gen1(device, path, query).map(Ok)
                     } else {
-                        gen2(device, path, &params)
+                        gen2(device, path, &params).map(Ok)
                     }
                 });
             match answer {
-                Some(answer) => ("200 OK", answer.to_string()),
+                Some(Ok(answer)) => ("200 OK", answer.to_string()),
+                Some(Err(())) => ("500 Internal Server Error", "device down".to_string()),
                 None => {
                     lan.unknown.push(format!("{target} {params}"));
                     ("404 Not Found", "not found".to_string())
@@ -176,6 +179,10 @@ fn gen1(device: &mut Value, path: &str, query: &str) -> Option<Value> {
         }
         "status" => {
             return Some(json!({ "update": device["update"], "meters": device["meters"] }));
+        }
+        "reboot" => {
+            device["reboots"] = json!(device["reboots"].as_u64().unwrap_or(0) + 1);
+            return Some(json!({ "ok": true }));
         }
         "ota" => {
             device["updates"].as_array_mut()?.push(json!(query));
@@ -243,6 +250,10 @@ fn gen2(device: &mut Value, path: &str, params: &Value) -> Option<Value> {
         "Shelly.GetConfig" => return Some(device["config"].clone()),
         "Shelly.GetDeviceInfo" => return Some(json!({ "ver": device["ver"] })),
         "Shelly.CheckForUpdate" => return Some(device["available"].clone()),
+        "Shelly.Reboot" => {
+            device["reboots"] = json!(device["reboots"].as_u64().unwrap_or(0) + 1);
+            return Some(Value::Null);
+        }
         "Shelly.Update" => {
             let stage = params["stage"].clone();
             device["updates"].as_array_mut()?.push(stage);

@@ -917,3 +917,39 @@ fn a_component_id_on_a_device_with_none_is_an_error() {
         assert!(!stderr.contains("valid IDs"), "{args:?}: {stderr}");
     }
 }
+
+#[test]
+fn group_reboot_answers_with_one_document() {
+    let setup = three_devices();
+    let reboots = |ip| setup.fake.device(ip)["reboots"].as_u64().unwrap_or(0);
+
+    let results = setup.run(&["reboot", "-g", "outside", "--yes"]);
+    assert_eq!(
+        results,
+        json!([
+            { "device": "Porch", "status": "rebooting" },
+            { "device": "Shed", "status": "rebooting" },
+        ])
+    );
+    assert_eq!((reboots(A), reboots(B), reboots(C)), (0, 1, 1));
+
+    setup.fake.edit(B, |device| device["down"] = json!(true));
+    let results = setup.run(&["reboot", "-g", "outside", "--yes"]);
+    assert_eq!(results[0]["device"], "Porch", "{results}");
+    assert_eq!(results[0]["ip"], B, "{results}");
+    assert!(results[0]["error"].is_string(), "{results}");
+    assert_eq!(results[0].get("status"), None, "{results}");
+    assert_eq!(
+        results[1],
+        json!({ "device": "Shed", "status": "rebooting" })
+    );
+    assert_eq!((reboots(B), reboots(C)), (1, 2));
+
+    // One device answers with an object, and fails the command when it cannot.
+    assert_eq!(
+        setup.run(&["reboot", "-n", "Shed", "--yes"]),
+        json!({ "device": "Shed", "status": "rebooting" })
+    );
+    let output = setup.exec(&["reboot", "-n", "Porch", "--yes"]);
+    assert!(!output.status.success());
+}
