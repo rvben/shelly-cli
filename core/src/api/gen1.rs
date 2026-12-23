@@ -2,7 +2,7 @@ use crate::Result;
 use crate::error::{self, Error};
 use crate::model::{DeviceInfo, DeviceStatus, PowerReading, SwitchStatus};
 
-use super::{FirmwareInfo, SwitchResult};
+use super::{FirmwareInfo, RestoreReport, SwitchResult};
 
 pub struct Gen1Device {
     info: DeviceInfo,
@@ -210,7 +210,7 @@ impl Gen1Device {
             .unwrap_or(serde_json::json!({})))
     }
 
-    pub async fn config_restore(&self, config: &serde_json::Value) -> Result<()> {
+    pub async fn config_restore(&self, config: &serde_json::Value) -> Result<RestoreReport> {
         // For Gen1, restore only safe top-level settings
         // Skip network/WiFi/MQTT/cloud settings
         const SKIP_KEYS: &[&str] = &[
@@ -223,11 +223,23 @@ impl Gen1Device {
             "login",
             "ap_roaming",
         ];
+        // Per-output and per-input settings, which live under their own
+        // endpoints.
+        const NESTED_KEYS: &[&str] = &[
+            "relays",
+            "rollers",
+            "lights",
+            "meters",
+            "emeters",
+            "inputs",
+            "thermostats",
+        ];
 
         let obj = config.as_object().ok_or_else(|| Error::Parse {
             message: "config must be a JSON object".to_string(),
         })?;
 
+        let mut report = RestoreReport::default();
         let mut params = Vec::new();
         for (key, value) in obj {
             if SKIP_KEYS.contains(&key.as_str()) {
@@ -239,16 +251,21 @@ impl Gen1Device {
                 serde_json::Value::String(s) => params.push(format!("{key}={s}")),
                 serde_json::Value::Bool(b) => params.push(format!("{key}={b}")),
                 serde_json::Value::Number(n) => params.push(format!("{key}={n}")),
-                _ => continue,
+                _ => {
+                    if NESTED_KEYS.contains(&key.as_str()) {
+                        report.not_restored.push(key.clone());
+                    }
+                }
             }
         }
 
         if !params.is_empty() {
             let query = params.join("&");
             self.get_json(&format!("/settings?{query}")).await?;
+            report.restored.push("settings".to_string());
         }
 
-        Ok(())
+        Ok(report)
     }
 
     pub async fn set_name(&self, name: &str) -> Result<()> {

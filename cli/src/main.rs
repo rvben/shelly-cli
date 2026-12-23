@@ -1824,19 +1824,33 @@ async fn cmd_restore(
         );
     }
 
-    device.config_restore(config).await?;
+    let report = device.config_restore(config).await?;
+    if !report.failed.is_empty() {
+        return Err(errors::IncompleteRestore {
+            device: info.display_name().to_string(),
+            report,
+        }
+        .into());
+    }
 
     if json_output {
         output::print_json_success(&serde_json::json!({
             "device": info.display_name(),
             "backup_file": file_path,
             "backup_device": backup_device,
-            "status": "restored",
+            "status": if report.not_restored.is_empty() { "restored" } else { "partial" },
+            "not_restored": report.not_restored,
         }));
-    } else {
+    } else if report.not_restored.is_empty() {
         println!(
             "{}: config restored. Device may need a reboot to apply all changes.",
             info.display_name()
+        );
+    } else {
+        println!(
+            "{}: config partially restored; not restored: {}. Device may need a reboot to apply all changes.",
+            info.display_name(),
+            report.not_restored.join(", ")
         );
     }
 

@@ -404,3 +404,92 @@ fn two_devices_with_the_same_name_are_told_apart_by_id() {
     assert_eq!(setup.fake.device(A)["relays"], json!([false]));
     assert_eq!(setup.fake.device(B)["relays"], json!([true]));
 }
+
+#[test]
+fn restore_puts_the_system_settings_back_without_read_only_fields() {
+    let setup = Setup::new(vec![(A, two_switches("Boiler"))], &[(A, "Boiler")]);
+    setup.fake.edit(A, |device| {
+        device["sys_writes"] = json!([]);
+        device["config"]["sys"]["device"]["mac"] = json!("AABBCCDDEEFF");
+        device["config"]["sys"]["device"]["fw_id"] = json!("20260101-000000/1.0.0");
+        device["config"]["sys"]["cfg_rev"] = json!(12);
+    });
+    let saved = setup.fake.device(A)["config"].clone();
+
+    let backup = setup.run(&["backup", "-n", "Boiler", "--dir", "out"]);
+    setup.fake.edit(A, |device| {
+        device["config"]["sys"]["device"]["name"] = json!("changed");
+        device["config"]["sys"]["device"]["eco_mode"] = json!(true);
+    });
+    let file = backup["file"].as_str().unwrap();
+    let result = setup.run(&["restore", file, "-n", "Boiler", "--yes"]);
+
+    assert_eq!(result["status"], "restored", "{result}");
+    assert_eq!(setup.fake.device(A)["config"]["sys"], saved["sys"]);
+    assert_eq!(
+        setup.fake.device(A)["sys_writes"],
+        json!([{ "device": { "name": "Boiler", "eco_mode": false } }])
+    );
+}
+
+#[test]
+fn restore_fails_when_the_device_refuses_a_component() {
+    let setup = Setup::new(vec![(A, two_switches("Boiler"))], &[(A, "Boiler")]);
+    let file = setup.home.path().join("backup.json");
+    let config = json!({
+        "switch:0": { "id": 0, "name": "Restored" },
+        "switch:5": { "id": 5, "name": "Gone" },
+    });
+    std::fs::write(&file, json!({ "config": config }).to_string()).unwrap();
+
+    let (code, error) = setup.refuse(&["restore", "backup.json", "-n", "Boiler", "--yes"]);
+
+    assert_eq!(
+        (code, &error["kind"]),
+        (4, &json!("partial_failure")),
+        "{error}"
+    );
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains("switch:5"), "{message}");
+    assert!(message.contains("restored: switch:0"), "{message}");
+    assert_eq!(
+        setup.fake.device(A)["config"]["switch:0"]["name"],
+        "Restored"
+    );
+}
+
+#[test]
+fn restore_names_the_components_it_leaves_alone() {
+    let setup = Setup::new(
+        vec![(A, two_switches("Boiler")), (B, relay("Porch", false))],
+        &[(A, "Boiler"), (B, "Porch")],
+    );
+    let write = |config: Value| {
+        std::fs::write(
+            setup.home.path().join("backup.json"),
+            json!({ "config": config }).to_string(),
+        )
+        .unwrap();
+    };
+
+    write(json!({
+        "switch:0": { "id": 0, "name": "Restored" },
+        "cover:0": { "id": 0, "name": "Blind" },
+        "bthome": {},
+        "wifi": { "sta": {} },
+    }));
+    let result = setup.run(&["restore", "backup.json", "-n", "Boiler", "--yes"]);
+    assert_eq!(result["status"], "partial", "{result}");
+    assert_eq!(result["not_restored"], json!(["cover:0"]));
+
+    write(json!({
+        "name": "Hall",
+        "relays": [{ "name": "Lamp", "auto_off": 60 }],
+        "wifi_sta": { "ssid": "home" },
+        "device": { "type": "SHSW-1" },
+    }));
+    let result = setup.run(&["restore", "backup.json", "-n", "Porch", "--yes"]);
+    assert_eq!(result["status"], "partial", "{result}");
+    assert_eq!(result["not_restored"], json!(["relays"]));
+    assert_eq!(setup.fake.device(B)["settings"]["name"], "Hall");
+}

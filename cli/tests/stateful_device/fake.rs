@@ -224,6 +224,9 @@ fn gen2(device: &mut Value, path: &str, params: &Value) -> Option<Value> {
             return Some(Value::Null);
         }
         "Sys.SetConfig" => {
+            if let Some(writes) = device["sys_writes"].as_array_mut() {
+                writes.push(params["config"].clone());
+            }
             merge(&mut device["config"]["sys"], &params["config"]);
             return Some(json!({ "restart_required": false }));
         }

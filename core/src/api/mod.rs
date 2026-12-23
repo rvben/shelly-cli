@@ -11,6 +11,19 @@ use crate::model::{
     SwitchStatus,
 };
 
+/// What [`ShellyDevice::config_restore`] did with each part of a backup.
+/// Network settings are never restored and are not listed.
+#[must_use]
+#[derive(Debug, Default)]
+pub struct RestoreReport {
+    /// Parts written back to the device.
+    pub restored: Vec<String>,
+    /// Parts of the backup that this client does not write back.
+    pub not_restored: Vec<String>,
+    /// Parts whose write failed, with the reason.
+    pub failed: Vec<(String, String)>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SwitchResult {
     pub was_on: bool,
@@ -162,7 +175,7 @@ impl ShellyDevice {
         }
     }
 
-    pub async fn config_restore(&self, config: &serde_json::Value) -> Result<()> {
+    pub async fn config_restore(&self, config: &serde_json::Value) -> Result<RestoreReport> {
         match self {
             Self::Gen1(d) => d.config_restore(config).await,
             Self::Gen2(d) => d.config_restore(config).await,

@@ -5,7 +5,7 @@ use crate::model::{
     SwitchStatus,
 };
 
-use super::{FirmwareInfo, SwitchResult};
+use super::{FirmwareInfo, RestoreReport, SwitchResult};
 
 pub struct Gen2Device {
     info: DeviceInfo,
@@ -303,7 +303,7 @@ impl Gen2Device {
             .unwrap_or(serde_json::Value::Array(vec![])))
     }
 
-    pub async fn config_restore(&self, config: &serde_json::Value) -> Result<()> {
+    pub async fn config_restore(&self, config: &serde_json::Value) -> Result<RestoreReport> {
         // Skip network-related config to avoid bricking the device
         const SKIP_COMPONENTS: &[&str] = &["wifi", "eth", "ble", "cloud", "mqtt", "ws"];
 
@@ -311,59 +311,66 @@ impl Gen2Device {
             message: "config must be a JSON object".to_string(),
         })?;
 
+        let mut report = RestoreReport::default();
         for (component, value) in obj {
-            // Skip network/connectivity components
-            let base_component = component.split(':').next().unwrap_or(component);
-            if SKIP_COMPONENTS.contains(&base_component) {
-                continue;
-            }
-
-            // Skip non-object values (e.g. null, string)
-            if !value.is_object() {
-                continue;
-            }
-
-            // Try to apply config for this component
-            let params = serde_json::json!({
-                "config": { component: value }
-            });
-
-            // Determine the RPC method based on component type
-            let method = if component == "sys" {
-                "Sys.SetConfig"
-            } else if component.starts_with("switch:") {
-                "Switch.SetConfig"
-            } else if component.starts_with("input:") {
-                "Input.SetConfig"
-            } else {
-                // Generic: try the component-based method
-                continue;
+            let (kind, id) = match component.split_once(':') {
+                Some((kind, id)) => (kind, id.parse::<u8>().ok()),
+                None => (component.as_str(), None),
             };
+            if SKIP_COMPONENTS.contains(&kind) {
+                continue;
+            }
+            // An absent or empty object holds no settings.
+            if value.as_object().is_none_or(|settings| settings.is_empty()) {
+                continue;
+            }
 
-            // For Switch/Input, extract the ID and restructure params
-            let params = if component.contains(':') {
-                let id: u8 = component
-                    .split(':')
-                    .nth(1)
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0);
-                serde_json::json!({
-                    "id": id,
-                    "config": value
-                })
-            } else {
-                params
+            let (method, params) = match (kind, id) {
+                ("sys", None) => {
+                    if self.enhanced_security_is_missing(value).await {
+                        report
+                            .not_restored
+                            .push("sys.device.enhanced_security".to_string());
+                    }
+                    (
+                        "Sys.SetConfig",
+                        serde_json::json!({ "config": writable_sys_config(value) }),
+                    )
+                }
+                ("switch", Some(id)) => (
+                    "Switch.SetConfig",
+                    serde_json::json!({ "id": id, "config": value }),
+                ),
+                ("input", Some(id)) => (
+                    "Input.SetConfig",
+                    serde_json::json!({ "id": id, "config": value }),
+                ),
+                _ => {
+                    report.not_restored.push(component.clone());
+                    continue;
+                }
             };
 
             match self.rpc_call(method, Some(params)).await {
-                Ok(_) => {}
-                Err(e) => {
-                    eprintln!("  warning: failed to restore {component}: {e}");
-                }
+                Ok(_) => report.restored.push(component.clone()),
+                Err(e) => report.failed.push((component.clone(), e.to_string())),
             }
         }
 
-        Ok(())
+        Ok(report)
+    }
+
+    /// Whether the backup has `enhanced_security` on and the device does not.
+    /// Restore never writes it: it is read-only on newer devices, and on older
+    /// ones turning it on can only be undone by a factory reset.
+    async fn enhanced_security_is_missing(&self, saved_sys: &serde_json::Value) -> bool {
+        let enabled =
+            |sys: &serde_json::Value| sys["device"]["enhanced_security"].as_bool() == Some(true);
+        enabled(saved_sys)
+            && !self
+                .config_get()
+                .await
+                .is_ok_and(|current| enabled(&current["sys"]))
     }
 
     pub async fn set_name(&self, name: &str) -> Result<()> {
@@ -373,6 +380,21 @@ impl Gen2Device {
         self.rpc_call("Sys.SetConfig", Some(params)).await?;
         Ok(())
     }
+}
+
+/// The part of a saved `sys` config that `Sys.SetConfig` accepts: everything
+/// but the fields the device reports about itself.
+fn writable_sys_config(saved: &serde_json::Value) -> serde_json::Value {
+    let mut config = saved.clone();
+    if let Some(sys) = config.as_object_mut() {
+        sys.remove("cfg_rev");
+    }
+    if let Some(device) = config.get_mut("device").and_then(|v| v.as_object_mut()) {
+        for key in ["mac", "fw_id", "enhanced_security"] {
+            device.remove(key);
+        }
+    }
+    config
 }
 
 /// Format a Gen2 RPC `error` object (from an HTTP 200 body) into a

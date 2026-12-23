@@ -106,6 +106,7 @@ fn build_metadata() -> HashMap<&'static str, CommandMeta> {
         ]),
         meta!("restore", mutating: true, fields: [
             "device" => "string", "backup_file" => "string", "status" => "string",
+            "not_restored" => "array",
         ]),
         meta!("rename", mutating: true, fields: [
             "device" => "string", "new_name" => "string",
@@ -312,7 +313,7 @@ fn errors_schema() -> Value {
             "kind": "partial_failure",
             "exit_code": 4,
             "retryable": false,
-            "description": "Operation completed for some devices but failed for others"
+            "description": "Operation completed for some devices or settings but failed for others"
         },
         {
             "kind": "conflict",

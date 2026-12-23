@@ -149,7 +149,9 @@ shelly backup -a -o ~/backups      # Custom output directory
 shelly restore -n "Kitchen" shelly-backups/kitchen-2025-01-15.json
 ```
 
-Restore skips network/WiFi/MQTT/cloud settings to avoid bricking devices.
+Restore skips network/WiFi/MQTT/cloud settings to avoid bricking devices, and fields the device only reports (MAC address, firmware id, config revision). It never writes `enhanced_security`.
+
+On Gen2/Gen3, restore writes the system, switch and input settings; on Gen1, the top-level settings. Anything else in the backup (lights, covers, scripts, per-output Gen1 settings) is listed under `not_restored` with status `partial`. If a write fails, the command exits 4 (`partial_failure`) and names what was and was not restored.
 
 ### Schedules and webhooks
 

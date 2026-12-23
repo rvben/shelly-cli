@@ -40,6 +40,41 @@ impl std::fmt::Display for AmbiguousDevice {
 
 impl std::error::Error for AmbiguousDevice {}
 
+/// A restore in which at least one part of the backup could not be written.
+#[derive(Debug)]
+pub struct IncompleteRestore {
+    pub device: String,
+    pub report: shelly_core::RestoreReport,
+}
+
+impl std::fmt::Display for IncompleteRestore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let failed: Vec<String> = self
+            .report
+            .failed
+            .iter()
+            .map(|(part, reason)| format!("{part} ({reason})"))
+            .collect();
+        write!(
+            f,
+            "{}: config restore incomplete. failed: {}",
+            self.device,
+            failed.join(", ")
+        )?;
+        for (label, parts) in [
+            ("restored", &self.report.restored),
+            ("not restored", &self.report.not_restored),
+        ] {
+            if !parts.is_empty() {
+                write!(f, "; {label}: {}", parts.join(", "))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for IncompleteRestore {}
+
 /// Check whether the caller passed `--yes` or is running interactively.
 ///
 /// Destructive commands call this before any network side-effects. Without a TTY
@@ -143,6 +178,15 @@ pub fn classify_error(err: &anyhow::Error) -> CliError {
             message: ambiguous.to_string(),
             hint: Some("Use the full device name or its id.".to_string()),
             exit_code: 1,
+        };
+    }
+
+    if let Some(incomplete) = err.downcast_ref::<IncompleteRestore>() {
+        return CliError {
+            kind: "partial_failure",
+            message: incomplete.to_string(),
+            hint: None,
+            exit_code: 4,
         };
     }
 
