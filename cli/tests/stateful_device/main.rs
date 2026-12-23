@@ -4,7 +4,7 @@
 mod fake;
 
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Output};
 
 use fake::{Devices, Fake};
 use serde_json::{Value, json};
@@ -81,7 +81,7 @@ impl Setup {
         }
     }
 
-    fn run(&self, args: &[&str]) -> Value {
+    fn exec(&self, args: &[&str]) -> Output {
         let output = Command::new(env!("CARGO_BIN_EXE_shelly"))
             .args(args)
             .args(["--output", "json"])
@@ -97,6 +97,11 @@ impl Setup {
             Vec::<String>::new(),
             "{args:?} sent a request the fake does not serve"
         );
+        output
+    }
+
+    fn run(&self, args: &[&str]) -> Value {
+        let output = self.exec(args);
         assert!(
             output.status.success(),
             "{args:?} failed: {}",
@@ -105,6 +110,20 @@ impl Setup {
         let mut envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(envelope["ok"], true, "{args:?}: {envelope}");
         envelope["data"].take()
+    }
+
+    /// The exit code and the structured error of a command that must fail.
+    fn refuse(&self, args: &[&str]) -> (i32, Value) {
+        let output = self.exec(args);
+        assert!(
+            !output.status.success(),
+            "{args:?} succeeded: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let last = stderr.lines().last().unwrap();
+        let mut envelope: Value = serde_json::from_str(last).unwrap();
+        (output.status.code().unwrap(), envelope["error"].take())
     }
 }
 
@@ -315,4 +334,73 @@ fn firmware_update_installs_stable_only_where_one_is_offered() {
     assert_eq!(setup.fake.device(A)["updates"], json!(["stable"]));
     assert_eq!(setup.fake.device(B)["updates"], json!([]));
     assert_eq!(setup.fake.device(C)["updates"], json!([]));
+}
+
+#[test]
+fn an_exact_name_wins_over_a_longer_one_containing_it() {
+    let setup = Setup::new(
+        vec![(A, relay("Porch Strip", false)), (B, relay("Porch", false))],
+        &[(A, "Porch Strip"), (B, "Porch")],
+    );
+
+    setup.run(&["on", "porch"]);
+    assert_eq!(setup.fake.device(A)["relays"], json!([false]));
+    assert_eq!(setup.fake.device(B)["relays"], json!([true]));
+
+    setup.run(&["group", "add", "front", "Porch"]);
+    setup.run(&["off", "-g", "front"]);
+    setup.run(&["toggle", "-g", "front"]);
+    assert_eq!(setup.fake.device(A)["relays"], json!([false]));
+    assert_eq!(setup.fake.device(B)["relays"], json!([true]));
+}
+
+#[test]
+fn a_partial_name_matching_several_devices_switches_none() {
+    let setup = Setup::new(
+        vec![
+            (A, relay("Porch Strip", false)),
+            (B, relay("Porch Lamp", false)),
+            (C, relay("Shed", false)),
+        ],
+        &[(A, "Porch Strip"), (B, "Porch Lamp"), (C, "Shed")],
+    );
+    setup.run(&["group", "add", "mixed", "Shed", "Porch"]);
+
+    for args in [
+        &["on", "Porch"][..],
+        &["on", "-g", "mixed"],
+        &["group", "show", "mixed"],
+    ] {
+        let (code, error) = setup.refuse(args);
+        assert_eq!(code, 1, "{args:?}: {error}");
+        assert_eq!(error["kind"], "invalid_input", "{args:?}: {error}");
+        let message = error["message"].as_str().unwrap();
+        assert!(message.contains("Porch Strip"), "{message}");
+        assert!(message.contains("Porch Lamp"), "{message}");
+    }
+    for ip in [A, B, C] {
+        assert_eq!(setup.fake.device(ip)["relays"], json!([false]), "{ip}");
+    }
+
+    // A partial name with a single match still works.
+    setup.run(&["on", "lamp"]);
+    assert_eq!(setup.fake.device(B)["relays"], json!([true]));
+}
+
+#[test]
+fn two_devices_with_the_same_name_are_told_apart_by_id() {
+    let setup = Setup::new(
+        vec![(A, relay("Lamp", false)), (B, relay("Lamp", false))],
+        &[(A, "Lamp"), (B, "Lamp")],
+    );
+
+    let (code, error) = setup.refuse(&["on", "Lamp"]);
+    assert_eq!(code, 1, "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.contains(&format!("shelly-{A}")), "{message}");
+    assert!(message.contains(&format!("shelly-{B}")), "{message}");
+
+    setup.run(&["on", &format!("shelly-{B}")]);
+    assert_eq!(setup.fake.device(A)["relays"], json!([false]));
+    assert_eq!(setup.fake.device(B)["relays"], json!([true]));
 }

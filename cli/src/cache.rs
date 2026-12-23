@@ -2,6 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 
+use crate::errors::AmbiguousDevice;
 use shelly_core::model::DeviceInfo;
 
 fn cache_path() -> Result<PathBuf> {
@@ -34,16 +35,37 @@ pub fn save_devices(devices: &[DeviceInfo]) -> Result<()> {
     Ok(())
 }
 
-pub fn find_device_by_name(devices: &[DeviceInfo], name: &str) -> Option<DeviceInfo> {
+/// The one device `name` refers to, ignoring case: the device with that exact
+/// name or id, and only if there is none, the device whose name contains it.
+pub fn find_device_by_name(
+    devices: &[DeviceInfo],
+    name: &str,
+) -> Result<Option<DeviceInfo>, AmbiguousDevice> {
     let name_lower = name.to_lowercase();
-    devices
+    let mut matches: Vec<&DeviceInfo> = devices
         .iter()
-        .find(|d| {
-            d.display_name().to_lowercase() == name_lower
-                || d.id.to_lowercase() == name_lower
-                || d.display_name().to_lowercase().contains(&name_lower)
+        .filter(|d| {
+            d.display_name().to_lowercase() == name_lower || d.id.to_lowercase() == name_lower
         })
-        .cloned()
+        .collect();
+    if matches.is_empty() {
+        matches = devices
+            .iter()
+            .filter(|d| d.display_name().to_lowercase().contains(&name_lower))
+            .collect();
+    }
+
+    match matches.as_slice() {
+        [] => Ok(None),
+        [device] => Ok(Some((*device).clone())),
+        _ => Err(AmbiguousDevice {
+            name: name.to_string(),
+            candidates: matches
+                .iter()
+                .map(|d| format!("{} (id {}, {})", d.display_name(), d.id, d.ip))
+                .collect(),
+        }),
+    }
 }
 
 /// Find a device by name, returning helpful suggestions on failure.
@@ -51,7 +73,7 @@ pub fn find_device_by_name_with_suggestions(
     devices: &[DeviceInfo],
     name: &str,
 ) -> Result<DeviceInfo> {
-    if let Some(device) = find_device_by_name(devices, name) {
+    if let Some(device) = find_device_by_name(devices, name)? {
         return Ok(device);
     }
 
@@ -127,35 +149,45 @@ mod tests {
     #[test]
     fn find_by_exact_name() {
         let devices = sample_devices();
-        let found = find_device_by_name(&devices, "Kitchen Light").unwrap();
+        let found = find_device_by_name(&devices, "Kitchen Light")
+            .unwrap()
+            .unwrap();
         assert_eq!(found.id, "shellypm-001");
     }
 
     #[test]
     fn find_by_exact_name_case_insensitive() {
         let devices = sample_devices();
-        let found = find_device_by_name(&devices, "kitchen light").unwrap();
+        let found = find_device_by_name(&devices, "kitchen light")
+            .unwrap()
+            .unwrap();
         assert_eq!(found.id, "shellypm-001");
     }
 
     #[test]
     fn find_by_id() {
         let devices = sample_devices();
-        let found = find_device_by_name(&devices, "shellyplus1pm-002").unwrap();
+        let found = find_device_by_name(&devices, "shellyplus1pm-002")
+            .unwrap()
+            .unwrap();
         assert_eq!(found.name.as_deref(), Some("Living Room"));
     }
 
     #[test]
     fn find_by_substring() {
         let devices = sample_devices();
-        let found = find_device_by_name(&devices, "kitchen").unwrap();
+        let found = find_device_by_name(&devices, "kitchen").unwrap().unwrap();
         assert_eq!(found.id, "shellypm-001");
     }
 
     #[test]
     fn find_no_match() {
         let devices = sample_devices();
-        assert!(find_device_by_name(&devices, "Garage Door").is_none());
+        assert!(
+            find_device_by_name(&devices, "Garage Door")
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]
@@ -187,6 +219,6 @@ mod tests {
     #[test]
     fn find_empty_device_list() {
         let devices: Vec<DeviceInfo> = Vec::new();
-        assert!(find_device_by_name(&devices, "anything").is_none());
+        assert!(find_device_by_name(&devices, "anything").unwrap().is_none());
     }
 }

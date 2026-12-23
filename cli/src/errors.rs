@@ -18,6 +18,28 @@ impl std::fmt::Display for ConfirmationRequired {
 
 impl std::error::Error for ConfirmationRequired {}
 
+/// A name that refers to more than one cached device.
+///
+/// Commands switch physical hardware, so none of the candidates is chosen.
+#[derive(Debug)]
+pub struct AmbiguousDevice {
+    pub name: String,
+    pub candidates: Vec<String>,
+}
+
+impl std::fmt::Display for AmbiguousDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "device name '{}' is ambiguous, nothing was changed. It matches: {}",
+            self.name,
+            self.candidates.join("; ")
+        )
+    }
+}
+
+impl std::error::Error for AmbiguousDevice {}
+
 /// Check whether the caller passed `--yes` or is running interactively.
 ///
 /// Destructive commands call this before any network side-effects. Without a TTY
@@ -112,6 +134,15 @@ pub fn classify_error(err: &anyhow::Error) -> CliError {
             message: format!("Running {} requires confirmation", cr.resource),
             hint: Some("Re-run with --yes to confirm.".to_string()),
             exit_code: 2,
+        };
+    }
+
+    if let Some(ambiguous) = err.downcast_ref::<AmbiguousDevice>() {
+        return CliError {
+            kind: "invalid_input",
+            message: ambiguous.to_string(),
+            hint: Some("Use the full device name or its id.".to_string()),
+            exit_code: 1,
         };
     }
 

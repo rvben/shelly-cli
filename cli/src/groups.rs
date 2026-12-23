@@ -52,18 +52,13 @@ fn matches_filter(device: &DeviceInfo, filter: &str) -> bool {
 pub fn resolve_group_with_devices(
     group_def: &GroupDef,
     all_devices: &[DeviceInfo],
-) -> Vec<DeviceInfo> {
-    match group_def {
+) -> Result<Vec<DeviceInfo>> {
+    let devices = match group_def {
         GroupDef::Names(names) => {
             let mut result = Vec::new();
             for name in names {
-                let name_lower = name.to_lowercase();
-                if let Some(device) = all_devices.iter().find(|d| {
-                    d.display_name().to_lowercase() == name_lower
-                        || d.id.to_lowercase() == name_lower
-                        || d.display_name().to_lowercase().contains(&name_lower)
-                }) {
-                    result.push(device.clone());
+                if let Some(device) = cache::find_device_by_name(all_devices, name)? {
+                    result.push(device);
                 } else {
                     eprintln!("warning: device '{name}' not found in cache");
                 }
@@ -75,7 +70,8 @@ pub fn resolve_group_with_devices(
             .filter(|d| matches_filter(d, filter))
             .cloned()
             .collect(),
-    }
+    };
+    Ok(devices)
 }
 
 pub fn resolve_group(group_name: &str) -> Result<Vec<DeviceInfo>> {
@@ -89,7 +85,7 @@ pub fn resolve_group(group_name: &str) -> Result<Vec<DeviceInfo>> {
         anyhow::bail!("no cached devices. Run 'shelly discover' first.");
     }
 
-    let matched = resolve_group_with_devices(group_def, &all_devices);
+    let matched = resolve_group_with_devices(group_def, &all_devices)?;
 
     if matched.is_empty() {
         anyhow::bail!("group '{group_name}' matched no devices");
@@ -137,7 +133,7 @@ pub fn show_group(name: &str, json: bool) -> Result<()> {
         .ok_or_else(|| anyhow::anyhow!("group '{name}' not found"))?;
 
     let all_devices = cache::load_devices()?;
-    let matched = resolve_group_with_devices(group_def, &all_devices);
+    let matched = resolve_group_with_devices(group_def, &all_devices)?;
 
     if json {
         let entries: Vec<serde_json::Value> = matched
@@ -312,7 +308,7 @@ mod tests {
     fn names_group_all_found() {
         let devices = sample_devices();
         let group = GroupDef::Names(vec!["Kitchen Light".to_string(), "Living Room".to_string()]);
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].id, "shellypm-001");
         assert_eq!(result[1].id, "shellyplus1pm-002");
@@ -325,7 +321,7 @@ mod tests {
             "Kitchen Light".to_string(),
             "Nonexistent Device".to_string(),
         ]);
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "shellypm-001");
     }
@@ -336,7 +332,7 @@ mod tests {
         let group = GroupDef::Filter {
             filter: "gen1".to_string(),
         };
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 2);
         assert!(
             result
@@ -351,7 +347,7 @@ mod tests {
         let group = GroupDef::Filter {
             filter: "gen2".to_string(),
         };
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].generation, DeviceGeneration::Gen2);
     }
@@ -362,7 +358,7 @@ mod tests {
         let group = GroupDef::Filter {
             filter: "gen3".to_string(),
         };
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].generation, DeviceGeneration::Gen3);
     }
@@ -373,7 +369,7 @@ mod tests {
         let group = GroupDef::Filter {
             filter: "all".to_string(),
         };
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 4);
     }
 
@@ -383,7 +379,7 @@ mod tests {
         let group = GroupDef::Filter {
             filter: "SHSW".to_string(),
         };
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].model, "SHSW-PM");
     }
@@ -394,7 +390,7 @@ mod tests {
         let group = GroupDef::Filter {
             filter: "light".to_string(),
         };
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "shellypm-001");
     }
@@ -405,7 +401,7 @@ mod tests {
         let group = GroupDef::Filter {
             filter: "all".to_string(),
         };
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert!(result.is_empty());
     }
 
@@ -413,7 +409,7 @@ mod tests {
     fn names_group_empty_device_list() {
         let devices: Vec<DeviceInfo> = Vec::new();
         let group = GroupDef::Names(vec!["Kitchen Light".to_string()]);
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert!(result.is_empty());
     }
 
@@ -423,7 +419,7 @@ mod tests {
         let group = GroupDef::Filter {
             filter: "GEN1".to_string(),
         };
-        let result = resolve_group_with_devices(&group, &devices);
+        let result = resolve_group_with_devices(&group, &devices).unwrap();
         assert_eq!(result.len(), 2);
     }
 }

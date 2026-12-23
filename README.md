@@ -82,6 +82,8 @@ shelly toggle -n "Living Room"     # Toggle
 shelly status -n "Kitchen Light"   # Get status
 ```
 
+A name is matched, ignoring case, against full device names and ids first, and otherwise against a part of a device name. A name that fits more than one device is refused and the candidates are listed, so nothing is switched. The same applies to the members of a group.
+
 For multi-channel devices (dual relays, power strips), select a specific plug/channel with `--id` (defaults to `0`). The available switch IDs are listed by `shelly info`.
 
 ```bash
