@@ -1644,6 +1644,7 @@ async fn cmd_schedule(
             if all || cli.group.is_some() {
                 let devices = resolve_all_or_group(cli)?;
                 let mut all_items: Vec<serde_json::Value> = Vec::new();
+                let mut errors: Vec<serde_json::Value> = Vec::new();
                 for info in &devices {
                     warn_if_auth_required(info, password);
                     let device =
@@ -1666,7 +1667,13 @@ async fn cmd_schedule(
                             }
                         }
                         Err(e) => {
-                            if !json_output {
+                            if json_output {
+                                errors.push(serde_json::json!({
+                                    "device": info.display_name(),
+                                    "ip": info.ip.to_string(),
+                                    "error": e.to_string(),
+                                }));
+                            } else {
                                 eprintln!("{}: {e}", info.display_name());
                             }
                         }
@@ -1675,12 +1682,17 @@ async fn cmd_schedule(
                 if json_output {
                     let total = all_items.len();
                     let page = paginate(all_items, list.limit, list.offset, &list.fields);
-                    output::print_json_success(&serde_json::json!({
+                    let mut data = serde_json::json!({
                         "items": page,
                         "total": total,
                         "limit": list.limit,
                         "offset": list.offset,
-                    }));
+                    });
+                    // A device that did not answer is not one without entries.
+                    if !errors.is_empty() {
+                        data["errors"] = errors.into();
+                    }
+                    output::print_json_success(&data);
                 } else {
                     for item in &all_items {
                         let name = item["device"].as_str().unwrap_or("?");
@@ -1742,6 +1754,7 @@ async fn cmd_webhook(
             if all || cli.group.is_some() {
                 let devices = resolve_all_or_group(cli)?;
                 let mut all_items: Vec<serde_json::Value> = Vec::new();
+                let mut errors: Vec<serde_json::Value> = Vec::new();
                 for info in &devices {
                     warn_if_auth_required(info, password);
                     let device =
@@ -1764,7 +1777,13 @@ async fn cmd_webhook(
                             }
                         }
                         Err(e) => {
-                            if !json_output {
+                            if json_output {
+                                errors.push(serde_json::json!({
+                                    "device": info.display_name(),
+                                    "ip": info.ip.to_string(),
+                                    "error": e.to_string(),
+                                }));
+                            } else {
                                 eprintln!("{}: {e}", info.display_name());
                             }
                         }
@@ -1773,12 +1792,17 @@ async fn cmd_webhook(
                 if json_output {
                     let total = all_items.len();
                     let page = paginate(all_items, list.limit, list.offset, &list.fields);
-                    output::print_json_success(&serde_json::json!({
+                    let mut data = serde_json::json!({
                         "items": page,
                         "total": total,
                         "limit": list.limit,
                         "offset": list.offset,
-                    }));
+                    });
+                    // A device that did not answer is not one without entries.
+                    if !errors.is_empty() {
+                        data["errors"] = errors.into();
+                    }
+                    output::print_json_success(&data);
                 } else {
                     for item in &all_items {
                         print_webhook_entry(item);

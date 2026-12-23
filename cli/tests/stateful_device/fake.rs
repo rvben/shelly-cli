@@ -254,6 +254,8 @@ fn gen2(device: &mut Value, path: &str, params: &Value) -> Option<Value> {
             device["reboots"] = json!(device["reboots"].as_u64().unwrap_or(0) + 1);
             return Some(Value::Null);
         }
+        "Schedule.List" => return Some(json!({ "jobs": device["jobs"] })),
+        "Webhook.List" => return Some(json!({ "hooks": device["hooks"] })),
         "Shelly.Update" => {
             let stage = params["stage"].clone();
             device["updates"].as_array_mut()?.push(stage);

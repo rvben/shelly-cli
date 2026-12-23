@@ -953,3 +953,39 @@ fn group_reboot_answers_with_one_document() {
     let output = setup.exec(&["reboot", "-n", "Porch", "--yes"]);
     assert!(!output.status.success());
 }
+
+#[test]
+fn listing_several_devices_names_the_ones_that_did_not_answer() {
+    let mut up = two_switches("Boiler");
+    up["jobs"] = json!([{ "id": 1, "enable": true, "timespec": "0 0 7 * * *" }]);
+    up["hooks"] = json!([{ "id": 2, "enable": true, "event": "switch.on", "name": "h" }]);
+    let mut down = two_switches("Attic");
+    down["down"] = json!(true);
+    let setup = Setup::new(vec![(A, up), (B, down)], &[(A, "Boiler"), (B, "Attic")]);
+
+    for command in ["schedule", "webhook"] {
+        let listed = setup.run(&[command, "list", "--all"]);
+        assert_eq!(listed["total"], 1, "{command}: {listed}");
+        assert_eq!(
+            listed["items"][0]["device"], "Boiler",
+            "{command}: {listed}"
+        );
+        let errors = listed["errors"].as_array().unwrap_or_else(|| {
+            panic!("{command} dropped the failure: {listed}");
+        });
+        assert_eq!(errors.len(), 1, "{command}: {listed}");
+        assert_eq!(errors[0]["device"], "Attic", "{command}: {listed}");
+        assert_eq!(errors[0]["ip"], B, "{command}: {listed}");
+        assert!(errors[0]["error"].is_string(), "{command}: {listed}");
+    }
+
+    setup.fake.edit(B, |device| {
+        device["down"] = json!(false);
+        device["jobs"] = json!([]);
+        device["hooks"] = json!([]);
+    });
+    for command in ["schedule", "webhook"] {
+        let listed = setup.run(&[command, "list", "--all"]);
+        assert_eq!(listed.get("errors"), None, "{command}: {listed}");
+    }
+}
