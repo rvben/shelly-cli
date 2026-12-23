@@ -130,6 +130,8 @@ async fn run() -> Result<()> {
         })?;
     let mut cli = Cli::from_arg_matches(&matches)?;
 
+    check_target(&cli)?;
+
     // Resolve three-valued format: --json (hidden alias) overrides --output; auto detects TTY.
     let format = if cli.json {
         OutputFormat::Json
@@ -265,7 +267,87 @@ async fn run() -> Result<()> {
     }
 }
 
-/// Resolve target devices from --host, --name, --group, or --all flags.
+/// Refuse a target the command would not act on as given: more than one, one
+/// on a command that addresses no device, or a single device next to --all.
+fn check_target(cli: &Cli) -> Result<(), errors::InvalidTarget> {
+    // `None` for a command that addresses no device, otherwise whether it was
+    // asked for --all.
+    let all = match &cli.command {
+        Command::Discover { .. }
+        | Command::Devices { .. }
+        | Command::Group { .. }
+        | Command::Schema
+        | Command::Capabilities
+        | Command::Completions { .. }
+        | Command::CompleteDeviceNames
+        | Command::CompleteGroupNames => None,
+        Command::Status { all, .. }
+        | Command::Power { all, .. }
+        | Command::Energy { all }
+        | Command::Backup { all, .. }
+        | Command::Firmware {
+            action: FirmwareAction::Check { all } | FirmwareAction::Update { all, .. },
+        }
+        | Command::Config {
+            action: ConfigAction::Get { all },
+        }
+        | Command::Schedule {
+            action: ScheduleAction::List { all, .. },
+        }
+        | Command::Webhook {
+            action: WebhookAction::List { all, .. },
+        } => Some(*all),
+        Command::Config {
+            action: ConfigAction::Set { .. },
+        }
+        | Command::Switch { .. }
+        | Command::Light { .. }
+        | Command::On { .. }
+        | Command::Off { .. }
+        | Command::Toggle { .. }
+        | Command::Restore { .. }
+        | Command::Rename { .. }
+        | Command::Reboot { .. }
+        | Command::Watch { .. }
+        | Command::Info
+        | Command::Health => Some(false),
+    };
+    let positional = matches!(
+        cli.command,
+        Command::On {
+            device: Some(_),
+            ..
+        } | Command::Off {
+            device: Some(_),
+            ..
+        } | Command::Toggle {
+            device: Some(_),
+            ..
+        }
+    );
+    let given: Vec<&str> = [
+        ("--host", cli.host.is_some()),
+        ("--name", cli.name.is_some()),
+        ("--group", cli.group.is_some()),
+        ("a device name argument", positional),
+    ]
+    .into_iter()
+    .filter_map(|(target, present)| present.then_some(target))
+    .collect();
+
+    let problem = match (given.as_slice(), all) {
+        ([], _) => return Ok(()),
+        ([target], None) => format!("this command does not act on a device; remove {target}"),
+        ([target @ ("--host" | "--name")], Some(true)) => {
+            format!("--all cannot be combined with {target}")
+        }
+        ([_], _) => return Ok(()),
+        (targets, _) => format!("give only one target, not {}", targets.join(" and ")),
+    };
+    Err(errors::InvalidTarget(problem))
+}
+
+/// Resolve target devices from --host, --name, or --group.
 /// Returns a list of DeviceInfo to operate on.
 fn resolve_targets(cli: &Cli) -> Result<Vec<DeviceInfo>> {
     if let Some(ref group_name) = cli.group {
@@ -349,6 +431,22 @@ async fn resolve_requested_or_all(
         resolve_probed_targets(cli, http_client).await
     } else {
         resolve_all_or_group(cli)
+    }
+}
+
+/// Resolve, probe and open the target of a command that acts on one device.
+async fn resolve_single_target(
+    cli: &Cli,
+    http_client: &reqwest::Client,
+    password: &Option<String>,
+) -> Result<api::ShellyDevice> {
+    let mut targets = resolve_and_probe_targets(cli, http_client, password).await?;
+    match (targets.len(), targets.pop()) {
+        (1, Some(device)) => Ok(device),
+        (count, _) => Err(errors::InvalidTarget(format!(
+            "this command acts on one device, but the group has {count}"
+        ))
+        .into()),
     }
 }
 
@@ -668,8 +766,7 @@ async fn cmd_status(
             }
         }
     } else {
-        let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-        let device = &targets[0];
+        let device = resolve_single_target(cli, http_client, password).await?;
         let status = device.status().await?;
 
         if json_output {
@@ -980,8 +1077,7 @@ async fn cmd_power(
             output::print_json_success(&results);
         }
     } else {
-        let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-        let device = &targets[0];
+        let device = resolve_single_target(cli, http_client, password).await?;
         validate_meter_id(device.info(), id)?;
         let reading = device.power(id).await?;
 
@@ -1092,8 +1188,7 @@ async fn cmd_energy(
             output::print_energy_footer(grand_total_kwh);
         }
     } else {
-        let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-        let device = &targets[0];
+        let device = resolve_single_target(cli, http_client, password).await?;
         let info = device.info();
         let name = info.display_name().to_string();
 
@@ -1343,8 +1438,7 @@ async fn cmd_firmware(
                     output::print_json_success(&results);
                 }
             } else {
-                let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-                let device = &targets[0];
+                let device = resolve_single_target(cli, http_client, password).await?;
                 let fw = device.firmware_check().await?;
 
                 if json_output {
@@ -1485,15 +1579,13 @@ async fn cmd_config(
                 }
                 output::print_json_success(&results);
             } else {
-                let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-                let device = &targets[0];
+                let device = resolve_single_target(cli, http_client, password).await?;
                 let config = device.config_get().await?;
                 output::print_json_success(&config);
             }
         }
         ConfigAction::Set { key, value } => {
-            let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-            let device = &targets[0];
+            let device = resolve_single_target(cli, http_client, password).await?;
             device.config_set(&key, &value).await?;
             if json_output {
                 output::print_json_success(&serde_json::json!({
@@ -1574,8 +1666,7 @@ async fn cmd_schedule(
                     }
                 }
             } else {
-                let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-                let device = &targets[0];
+                let device = resolve_single_target(cli, http_client, password).await?;
                 let schedules = device.schedule_list().await?;
                 if json_output {
                     let all_items: Vec<serde_json::Value> =
@@ -1665,8 +1756,7 @@ async fn cmd_webhook(
                     }
                 }
             } else {
-                let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-                let device = &targets[0];
+                let device = resolve_single_target(cli, http_client, password).await?;
                 let hooks = device.webhook_list().await?;
                 if json_output {
                     let all_items: Vec<serde_json::Value> =
@@ -1777,8 +1867,7 @@ async fn cmd_backup(
             output::print_json_success(&results);
         }
     } else {
-        let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-        let device = &targets[0];
+        let device = resolve_single_target(cli, http_client, password).await?;
         let info = device.info();
         let name_slug = slug_name(info.display_name());
 
@@ -1840,8 +1929,7 @@ async fn cmd_restore(
         .and_then(|v| v.as_str())
         .unwrap_or("unknown");
 
-    let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-    let device = &targets[0];
+    let device = resolve_single_target(cli, http_client, password).await?;
     let info = device.info();
 
     if !json_output {
@@ -2031,16 +2119,7 @@ async fn cmd_rename(
     json_output: bool,
 ) -> Result<()> {
     errors::check_confirmation(yes, "rename device")?;
-    let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-
-    if targets.len() != 1 {
-        anyhow::bail!(
-            "rename requires exactly one target device (got {})",
-            targets.len()
-        );
-    }
-
-    let device = &targets[0];
+    let device = resolve_single_target(cli, http_client, password).await?;
     let old_name = device.info().display_name().to_string();
     device.set_name(new_name).await?;
 
@@ -2093,8 +2172,7 @@ async fn cmd_info(
     password: &Option<String>,
     json_output: bool,
 ) -> Result<()> {
-    let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-    let device = &targets[0];
+    let device = resolve_single_target(cli, http_client, password).await?;
     let info = device.info();
     let status = device.status().await?;
 

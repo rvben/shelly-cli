@@ -176,6 +176,12 @@ shelly -g lights status            # Status of all lights
 shelly -g gen3 firmware check      # Check firmware for Gen3 devices
 ```
 
+A command takes one target: `--host`, `--name`, `--group` or the device name
+after `on`, `off` and `toggle`. It is refused rather than partly ignored when two
+are given, when `--all` is combined with `--host` or `--name`, when the command
+addresses no device, or when `info`, `config set`, `restore` or `rename` is given
+a group that does not have exactly one device.
+
 ### Authentication
 
 For devices with authentication enabled:

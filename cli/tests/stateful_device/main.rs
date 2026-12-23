@@ -81,8 +81,8 @@ impl Setup {
         }
     }
 
-    fn exec(&self, args: &[&str]) -> Output {
-        let output = Command::new(env!("CARGO_BIN_EXE_shelly"))
+    fn spawn(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_shelly"))
             .args(args)
             .args(["--output", "json"])
             .env_clear()
@@ -91,7 +91,11 @@ impl Setup {
             .env("HTTP_PROXY", format!("http://{}", self.fake.addr))
             .current_dir(self.home.path())
             .output()
-            .unwrap();
+            .unwrap()
+    }
+
+    fn exec(&self, args: &[&str]) -> Output {
+        let output = self.spawn(args);
         assert_eq!(
             self.fake.unknown_requests(),
             Vec::<String>::new(),
@@ -110,6 +114,28 @@ impl Setup {
         let mut envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(envelope["ok"], true, "{args:?}: {envelope}");
         envelope["data"].take()
+    }
+
+    /// The commands among `commands` that were not turned down as invalid input
+    /// before any device was asked anything.
+    fn not_refused(&self, commands: &[&[&str]]) -> Vec<String> {
+        commands
+            .iter()
+            .filter(|args| {
+                let before = self.fake.requests();
+                let output = self.spawn(args);
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                let kind = stderr
+                    .lines()
+                    .last()
+                    .and_then(|line| serde_json::from_str::<Value>(line).ok())
+                    .map(|envelope| envelope["error"]["kind"].clone());
+                output.status.success()
+                    || kind != Some(json!("invalid_input"))
+                    || self.fake.requests() != before
+            })
+            .map(|args| args.join(" "))
+            .collect()
     }
 
     /// The exit code and the structured error of a command that must fail.
@@ -656,4 +682,78 @@ fn watch_resolves_the_given_name() {
         (1, &json!("device_not_found")),
         "{error}"
     );
+}
+
+#[test]
+fn all_cannot_be_combined_with_a_single_target() {
+    let setup = three_devices();
+    let ignored = setup.not_refused(&[
+        &["status", "-a", "-n", "Porch"],
+        &["power", "-a", "--host", B],
+        &["energy", "-a", "-n", "Porch"],
+        &["firmware", "check", "-a", "--host", B],
+        &["firmware", "update", "-a", "-n", "Porch", "--yes"],
+        &["config", "get", "-a", "-n", "Porch"],
+        &["schedule", "list", "-a", "--host", A],
+        &["webhook", "list", "-a", "-n", "Boiler"],
+        &["backup", "-a", "-n", "Porch", "--dir", "out"],
+    ]);
+    assert_eq!(ignored, Vec::<String>::new());
+}
+
+#[test]
+fn two_targets_at_once_are_refused() {
+    let setup = three_devices();
+    let ignored = setup.not_refused(&[
+        &["switch", "on", "-n", "Porch", "--host", C],
+        &["switch", "on", "-n", "Porch", "-g", "outside"],
+        &["reboot", "--host", B, "-g", "outside", "--yes"],
+        &["on", "Porch", "-n", "Shed"],
+        &["on", "Porch", "--host", C],
+        &["toggle", "Porch", "-g", "outside"],
+    ]);
+    assert_eq!(ignored, Vec::<String>::new());
+    assert_eq!(setup.fake.device(B)["relays"], json!([false]));
+    assert_eq!(setup.fake.device(C)["relays"], json!([false]));
+}
+
+#[test]
+fn commands_without_a_target_refuse_one() {
+    let setup = three_devices();
+    let ignored = setup.not_refused(&[
+        &["discover", "--subnet", "192.0.2.10/32", "--host", B],
+        &["devices", "-n", "Porch"],
+        &["group", "list", "--host", B],
+        &["group", "show", "outside", "-g", "outside"],
+        &["group", "add", "other", "Shed", "--host", B],
+        &["group", "remove", "outside", "--yes", "--host", B],
+        &["schema", "-n", "Porch"],
+        &["capabilities", "--host", B],
+        &["completions", "bash", "-g", "outside"],
+    ]);
+    assert_eq!(ignored, Vec::<String>::new());
+    assert_eq!(setup.run(&["group", "list"])["total"], 1);
+}
+
+#[test]
+fn one_device_commands_refuse_a_group_of_several() {
+    let setup = three_devices();
+    let backup = setup.run(&["backup", "-n", "Porch", "--dir", "out"]);
+    let file = backup["file"].as_str().unwrap();
+    setup.fake.edit(B, |device| {
+        device["settings"]["eco_mode_enabled"] = json!(true);
+    });
+
+    let ignored = setup.not_refused(&[
+        &["config", "set", "eco_mode", "true", "-g", "outside"],
+        &["restore", file, "-g", "outside", "--yes"],
+        &["info", "-g", "outside"],
+    ]);
+    assert_eq!(ignored, Vec::<String>::new());
+    assert_eq!(setup.fake.device(B)["settings"]["eco_mode_enabled"], true);
+    assert_eq!(setup.fake.device(C)["settings"]["eco_mode_enabled"], false);
+
+    setup.run(&["group", "add", "porch-only", "Porch"]);
+    setup.run(&["config", "set", "eco_mode", "false", "-g", "porch-only"]);
+    assert_eq!(setup.fake.device(B)["settings"]["eco_mode_enabled"], false);
 }

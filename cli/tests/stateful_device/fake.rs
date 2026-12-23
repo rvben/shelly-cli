@@ -31,6 +31,7 @@ pub type Devices = BTreeMap<String, Value>;
 struct Lan {
     devices: Devices,
     unknown: Vec<String>,
+    requests: usize,
 }
 
 pub struct Fake {
@@ -45,6 +46,7 @@ impl Fake {
         let lan = Arc::new(Mutex::new(Lan {
             devices,
             unknown: Vec::new(),
+            requests: 0,
         }));
         let shared = Arc::clone(&lan);
         std::thread::spawn(move || {
@@ -66,6 +68,11 @@ impl Fake {
 
     pub fn edit(&self, ip: &str, edit: impl FnOnce(&mut Value)) {
         edit(self.lan().devices.get_mut(ip).unwrap());
+    }
+
+    /// How many requests any device has received.
+    pub fn requests(&self) -> usize {
+        self.lan().requests
     }
 
     pub fn unknown_requests(&self) -> Vec<String> {
@@ -104,6 +111,7 @@ fn serve(stream: TcpStream, lan: &Mutex<Lan>) {
         let target = request_line.split_whitespace().nth(1).unwrap_or("");
         let (status, answer) = {
             let mut lan = lan.lock().unwrap();
+            lan.requests += 1;
             let answer = target
                 .strip_prefix("http://")
                 .and_then(|rest| rest.split_once('/'))
