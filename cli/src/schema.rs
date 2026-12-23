@@ -632,4 +632,25 @@ mod tests {
             assert!(has_yes, "{cmd_name} should have a --yes flag");
         }
     }
+
+    #[test]
+    fn group_commands_list_their_name_argument() {
+        let schema = generate_schema();
+        for command in ["group add", "group remove", "group show"] {
+            let entry = schema["commands"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|c| c["name"] == command)
+                .unwrap();
+            assert!(
+                entry["args"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a["positional"] == true && a["name"] == "group_name"),
+                "{command}: {entry}"
+            );
+        }
+    }
 }

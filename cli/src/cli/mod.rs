@@ -405,6 +405,7 @@ pub enum GroupAction {
     /// Add a new group
     Add {
         /// Group name
+        #[arg(id = "group_name", value_name = "NAME")]
         name: String,
         /// Device names to include
         #[arg(required = true)]
@@ -413,6 +414,7 @@ pub enum GroupAction {
     /// Remove a group
     Remove {
         /// Group name to remove
+        #[arg(id = "group_name", value_name = "NAME")]
         name: String,
         /// Skip confirmation prompt (required when stdin is not a terminal)
         #[arg(long, short = 'y')]
@@ -421,6 +423,7 @@ pub enum GroupAction {
     /// Show devices in a group
     Show {
         /// Group name
+        #[arg(id = "group_name", value_name = "NAME")]
         name: String,
     },
 }
