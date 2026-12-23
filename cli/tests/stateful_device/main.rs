@@ -1,0 +1,318 @@
+//! Runs the `shelly` binary against devices that keep their state, and checks
+//! what each command leaves stored on them and in the CLI's own files.
+
+mod fake;
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use fake::{Devices, Fake};
+use serde_json::{Value, json};
+use shelly_core::{DeviceGeneration, DeviceInfo};
+
+struct Setup {
+    fake: Fake,
+    home: tempfile::TempDir,
+}
+
+impl Setup {
+    /// `cached` lists (IP, name) pairs as `shelly discover` would have saved them.
+    fn new(devices: Vec<(&str, Value)>, cached: &[(&str, &str)]) -> Self {
+        let devices: Devices = devices
+            .into_iter()
+            .map(|(ip, state)| (ip.to_string(), state))
+            .collect();
+        let cache: Vec<DeviceInfo> = cached
+            .iter()
+            .map(|(ip, name)| {
+                let state = &devices[*ip];
+                let gen1 = state["gen"] == 1;
+                let outputs = if gen1 {
+                    state["relays"].as_array().unwrap().len()
+                } else {
+                    state["status"]
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .filter(|key| key.starts_with("switch:"))
+                        .count()
+                        .max(1)
+                };
+                DeviceInfo {
+                    ip: ip.parse().unwrap(),
+                    name: Some(name.to_string()),
+                    id: format!("shelly-{ip}"),
+                    mac: "AABBCCDDEEFF".to_string(),
+                    model: "SNSW-001P16EU".to_string(),
+                    generation: if gen1 {
+                        DeviceGeneration::Gen1
+                    } else {
+                        DeviceGeneration::Gen2
+                    },
+                    firmware_version: "1.0.0".to_string(),
+                    auth_enabled: false,
+                    num_outputs: outputs as u8,
+                    num_meters: outputs as u8,
+                    app: None,
+                    device_type: None,
+                }
+            })
+            .collect();
+        let setup = Self {
+            fake: Fake::start(devices),
+            home: tempfile::tempdir().unwrap(),
+        };
+        std::fs::create_dir_all(setup.config_dir()).unwrap();
+        std::fs::write(
+            setup.config_dir().join("devices.json"),
+            serde_json::to_string(&cache).unwrap(),
+        )
+        .unwrap();
+        setup
+    }
+
+    fn config_dir(&self) -> PathBuf {
+        if cfg!(target_os = "macos") {
+            self.home
+                .path()
+                .join("Library/Application Support/shelly-cli")
+        } else {
+            self.home.path().join(".config/shelly-cli")
+        }
+    }
+
+    fn run(&self, args: &[&str]) -> Value {
+        let output = Command::new(env!("CARGO_BIN_EXE_shelly"))
+            .args(args)
+            .args(["--output", "json"])
+            .env_clear()
+            .env("HOME", self.home.path())
+            .env("XDG_CONFIG_HOME", self.home.path().join(".config"))
+            .env("HTTP_PROXY", format!("http://{}", self.fake.addr))
+            .current_dir(self.home.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            self.fake.unknown_requests(),
+            Vec::<String>::new(),
+            "{args:?} sent a request the fake does not serve"
+        );
+        assert!(
+            output.status.success(),
+            "{args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mut envelope: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(envelope["ok"], true, "{args:?}: {envelope}");
+        envelope["data"].take()
+    }
+}
+
+/// A Gen2 device with two switches, the second one on.
+fn two_switches(name: &str) -> Value {
+    json!({
+        "gen": 2, "id": "shellyplus2pm-aabbccddeeff", "ver": "1.0.0",
+        "available": {}, "updates": [],
+        "status": {
+            "switch:0": { "id": 0, "output": false },
+            "switch:1": { "id": 1, "output": true },
+        },
+        "config": {
+            "sys": { "device": { "name": name, "eco_mode": false } },
+            "switch:0": { "id": 0, "name": "Pump", "auto_off": true },
+            "switch:1": { "id": 1, "name": "Heater", "auto_off": false },
+        },
+    })
+}
+
+fn relay(name: &str, on: bool) -> Value {
+    json!({
+        "gen": 1, "relays": [on],
+        "settings": { "name": name, "eco_mode_enabled": false, "led_status_disable": false },
+    })
+}
+
+fn rgbw(on: bool) -> Value {
+    json!({
+        "gen": 2, "id": "shellyplusrgbwpm-aabbccddeeff", "ver": "1.0.0",
+        "status": {
+            "rgbw:0": { "id": 0, "output": on, "brightness": 20, "rgb": [1, 2, 3], "white": 7 },
+        },
+        "config": { "sys": { "device": { "name": "Strip" } } },
+    })
+}
+
+const A: &str = "192.0.2.10";
+const B: &str = "192.0.2.11";
+const C: &str = "192.0.2.12";
+
+#[test]
+fn light_commands_change_only_what_was_asked() {
+    let setup = Setup::new(vec![(A, rgbw(false))], &[(A, "Strip")]);
+    let light = || setup.fake.device(A)["status"]["rgbw:0"].clone();
+    let state = |output: bool, brightness: u8, rgb: [u8; 3], white: u8| json!({ "id": 0, "output": output, "brightness": brightness, "rgb": rgb, "white": white });
+
+    setup.run(&["light", "set", "-n", "Strip", "--brightness", "55"]);
+    assert_eq!(light(), state(false, 55, [1, 2, 3], 7));
+
+    setup.run(&["light", "on", "-n", "Strip", "--rgb", "9,8,7"]);
+    assert_eq!(light(), state(true, 55, [9, 8, 7], 7));
+
+    setup.run(&["light", "set", "-n", "Strip", "--white", "200"]);
+    assert_eq!(light(), state(true, 55, [9, 8, 7], 200));
+
+    setup.run(&["light", "off", "-n", "Strip"]);
+    assert_eq!(light(), state(false, 55, [9, 8, 7], 200));
+
+    setup.run(&["light", "toggle", "-n", "Strip"]);
+    assert_eq!(light(), state(true, 55, [9, 8, 7], 200));
+}
+
+#[test]
+fn group_commands_reach_every_member_and_no_one_else() {
+    let setup = Setup::new(
+        vec![
+            (A, two_switches("Boiler")),
+            (B, relay("Porch", false)),
+            (C, relay("Shed", false)),
+        ],
+        &[(A, "Boiler"), (B, "Porch"), (C, "Shed")],
+    );
+
+    setup.run(&["group", "add", "evening", "Boiler", "Porch"]);
+    setup.run(&["group", "add", "outside", "Shed"]);
+    let listed = setup.run(&["group", "list"]);
+    let mut names: Vec<&str> = listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|group| group["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, ["evening", "outside"]);
+
+    setup.run(&["switch", "on", "-g", "evening"]);
+    assert_eq!(setup.fake.device(A)["status"]["switch:0"]["output"], true);
+    assert_eq!(setup.fake.device(B)["relays"], json!([true]));
+    assert_eq!(setup.fake.device(C)["relays"], json!([false]));
+
+    setup.run(&["switch", "toggle", "-g", "evening"]);
+    assert_eq!(setup.fake.device(A)["status"]["switch:0"]["output"], false);
+    assert_eq!(setup.fake.device(B)["relays"], json!([false]));
+
+    setup.run(&["off", "--id", "1", "-n", "Boiler"]);
+    assert_eq!(setup.fake.device(A)["status"]["switch:1"]["output"], false);
+
+    setup.run(&["group", "remove", "outside", "--yes"]);
+    let listed = setup.run(&["group", "list"]);
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["items"][0]["name"], "evening");
+}
+
+#[test]
+fn rename_is_stored_on_the_device_and_in_the_cache() {
+    let setup = Setup::new(
+        vec![(A, two_switches("Boiler")), (B, relay("Porch", true))],
+        &[(A, "Boiler"), (B, "Porch")],
+    );
+
+    setup.run(&["rename", "Water & Heat", "-n", "Boiler", "--yes"]);
+    setup.run(&["rename", "Front Door #2", "-n", "Porch", "--yes"]);
+    assert_eq!(
+        setup.fake.device(A)["config"]["sys"]["device"]["name"],
+        "Water & Heat"
+    );
+    assert_eq!(setup.fake.device(B)["settings"]["name"], "Front Door #2");
+
+    // The new names resolve without another discovery.
+    setup.run(&["on", "Water & Heat"]);
+    setup.run(&["off", "Front Door #2"]);
+    assert_eq!(setup.fake.device(A)["status"]["switch:0"]["output"], true);
+    assert_eq!(setup.fake.device(B)["relays"], json!([false]));
+}
+
+#[test]
+fn config_set_changes_the_named_setting() {
+    let setup = Setup::new(
+        vec![(A, two_switches("Boiler")), (B, relay("Porch", false))],
+        &[(A, "Boiler"), (B, "Porch")],
+    );
+
+    for name in ["Boiler", "Porch"] {
+        setup.run(&["config", "set", "eco_mode", "true", "-n", name]);
+    }
+    setup.run(&["config", "set", "led_status_disable", "true", "-n", "Porch"]);
+    setup.run(&["config", "set", "name", "Cellar", "--host", A]);
+
+    assert_eq!(
+        setup.fake.device(A)["config"]["sys"]["device"],
+        json!({ "name": "Cellar", "eco_mode": true })
+    );
+    assert_eq!(
+        setup.fake.device(B)["settings"],
+        json!({ "name": "Porch", "eco_mode_enabled": true, "led_status_disable": true })
+    );
+}
+
+#[test]
+fn restore_puts_each_switch_config_back() {
+    let setup = Setup::new(vec![(A, two_switches("Boiler"))], &[(A, "Boiler")]);
+    let saved = setup.fake.device(A)["config"].clone();
+
+    let backup = setup.run(&["backup", "-n", "Boiler", "--dir", "out"]);
+    setup.fake.edit(A, |device| {
+        for id in 0..2 {
+            let switch = &mut device["config"][format!("switch:{id}")];
+            switch["name"] = json!("changed");
+            switch["auto_off"] = json!(!switch["auto_off"].as_bool().unwrap());
+        }
+    });
+    let file = backup["file"].as_str().unwrap();
+    setup.run(&["restore", file, "-n", "Boiler", "--yes"]);
+
+    let config = setup.fake.device(A)["config"].clone();
+    assert_eq!(config["switch:0"], saved["switch:0"]);
+    assert_eq!(config["switch:1"], saved["switch:1"]);
+}
+
+#[test]
+fn group_backup_keeps_every_device_apart() {
+    let setup = Setup::new(
+        vec![(A, two_switches("Boiler")), (B, two_switches("Attic"))],
+        &[(A, "Boiler"), (B, "Attic")],
+    );
+
+    let results = setup.run(&["backup", "--all", "--dir", "out"]);
+
+    let results = results.as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    for (result, ip) in results.iter().zip([A, B]) {
+        let path = setup.home.path().join(result["file"].as_str().unwrap());
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(file["ip"], ip);
+        assert_eq!(file["config"], setup.fake.device(ip)["config"]);
+    }
+}
+
+#[test]
+fn firmware_update_installs_stable_only_where_one_is_offered() {
+    let offering = |available: Value| {
+        let mut device = two_switches("x");
+        device["available"] = available;
+        device
+    };
+    let setup = Setup::new(
+        vec![
+            (A, offering(json!({ "stable": { "version": "1.1.0" } }))),
+            (B, offering(json!({}))),
+            (C, offering(json!({ "beta": { "version": "1.2.0-beta1" } }))),
+        ],
+        &[(A, "Stale"), (B, "Current"), (C, "BetaOnly")],
+    );
+
+    setup.run(&["firmware", "update", "--all", "--yes"]);
+
+    assert_eq!(setup.fake.device(A)["updates"], json!(["stable"]));
+    assert_eq!(setup.fake.device(B)["updates"], json!([]));
+    assert_eq!(setup.fake.device(C)["updates"], json!([]));
+}
