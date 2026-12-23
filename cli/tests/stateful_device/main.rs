@@ -796,3 +796,50 @@ fn restored_name_is_the_one_found_afterwards() {
     assert_eq!(setup.fake.device(A)["status"]["switch:0"]["output"], true);
     assert_eq!(setup.fake.device(B)["relays"], json!([true]));
 }
+
+/// A two-channel device and a one-channel one, grouped, drawing distinct power.
+fn metered_pair() -> Setup {
+    let mut boiler = two_switches("Boiler");
+    boiler["status"]["switch:0"]["apower"] = json!(5.0);
+    boiler["status"]["switch:1"]["apower"] = json!(9.0);
+    let mut porch = relay("Porch", false);
+    porch["meters"] = json!([{ "power": 3.0, "total": 60 }]);
+    let setup = Setup::new(
+        vec![(A, boiler), (B, porch)],
+        &[(A, "Boiler"), (B, "Porch")],
+    );
+    setup.run(&["group", "add", "both", "Boiler", "Porch"]);
+    setup
+}
+
+/// Make the cache record `name` as having neither outputs nor meters.
+fn strip_components(setup: &Setup, name: &str) {
+    let path = setup.config_dir().join("devices.json");
+    let mut cache: Vec<DeviceInfo> =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let info = cache
+        .iter_mut()
+        .find(|info| info.name.as_deref() == Some(name))
+        .unwrap();
+    info.num_outputs = 0;
+    info.num_meters = 0;
+    std::fs::write(&path, serde_json::to_string(&cache).unwrap()).unwrap();
+}
+
+#[test]
+fn a_component_id_on_a_device_with_none_is_an_error() {
+    let setup = metered_pair();
+    strip_components(&setup, "Porch");
+
+    for args in [
+        ["power", "-n", "Porch"].as_slice(),
+        &["switch", "on", "-n", "Porch"],
+    ] {
+        let output = setup.exec(args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!stderr.contains("panicked"), "{args:?}: {stderr}");
+        assert!(!output.status.success(), "{args:?}");
+        assert!(stderr.contains("has 0 "), "{args:?}: {stderr}");
+        assert!(!stderr.contains("valid IDs"), "{args:?}: {stderr}");
+    }
+}

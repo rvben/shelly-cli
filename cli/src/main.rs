@@ -1227,12 +1227,15 @@ async fn cmd_energy(
 /// Validate that a switch ID is within the device's output range.
 fn validate_switch_id(info: &DeviceInfo, id: u8) -> Result<()> {
     if id >= info.num_outputs {
+        let valid = match info.num_outputs.checked_sub(1) {
+            Some(max) => format!("; valid IDs: 0..{max}"),
+            None => String::new(),
+        };
         anyhow::bail!(
-            "switch ID {id} is out of range for {} (has {num} output{s}; valid IDs: 0..{max})",
+            "switch ID {id} is out of range for {} (has {num} output{s}{valid})",
             info.display_name(),
             num = info.num_outputs,
             s = if info.num_outputs == 1 { "" } else { "s" },
-            max = info.num_outputs - 1,
         );
     }
     Ok(())
@@ -1241,12 +1244,15 @@ fn validate_switch_id(info: &DeviceInfo, id: u8) -> Result<()> {
 /// Validate that a meter ID is within the device's meter range.
 fn validate_meter_id(info: &DeviceInfo, id: u8) -> Result<()> {
     if id >= info.num_meters {
+        let valid = match info.num_meters.checked_sub(1) {
+            Some(max) => format!("; valid IDs: 0..{max}"),
+            None => String::new(),
+        };
         anyhow::bail!(
-            "meter ID {id} is out of range for {} (has {num} meter{s}; valid IDs: 0..{max})",
+            "meter ID {id} is out of range for {} (has {num} meter{s}{valid})",
             info.display_name(),
             num = info.num_meters,
             s = if info.num_meters == 1 { "" } else { "s" },
-            max = info.num_meters - 1,
         );
     }
     Ok(())
