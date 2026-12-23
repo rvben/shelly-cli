@@ -156,6 +156,14 @@ impl ShellyDevice {
         }
     }
 
+    /// Flash the firmware image at `url` instead of the vendor's release.
+    pub async fn firmware_update_from_url(&self, url: &str) -> Result<()> {
+        match self {
+            Self::Gen1(d) => d.firmware_update_from_url(url).await,
+            Self::Gen2(d) => d.firmware_update_from_url(url).await,
+        }
+    }
+
     pub async fn config_set(&self, key: &str, value: &str) -> Result<serde_json::Value> {
         match self {
             Self::Gen1(d) => d.config_set(key, value).await,

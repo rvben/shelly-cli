@@ -192,6 +192,12 @@ impl Gen1Device {
         Ok(())
     }
 
+    /// Flash the firmware image at `url`.
+    pub async fn firmware_update_from_url(&self, url: &str) -> Result<()> {
+        self.get_json_with("/ota", &[("url", url)]).await?;
+        Ok(())
+    }
+
     pub async fn config_set(&self, key: &str, value: &str) -> Result<serde_json::Value> {
         let param = match key {
             "name" => ("name", value),

@@ -303,18 +303,27 @@ impl SmartDevice for ShellyClient {
         Ok(non_sentinel(&dev.info().firmware_version))
     }
 
-    /// Shelly's stable-channel OTA update takes no URL parameter; `ota_url`
-    /// is accepted for trait compatibility but unused in v1.
+    /// With `ota_url`, flash the image at that address; without one, install
+    /// the vendor's stable release. A blank URL is rejected, because it names
+    /// no image and must not turn into the stable update.
     async fn firmware_update(
         &self,
         target: &DeviceTarget,
-        _ota_url: Option<&str>,
+        ota_url: Option<&str>,
     ) -> switchkit::Result<()> {
+        if ota_url.is_some_and(|url| url.trim().is_empty()) {
+            return Err(switchkit::Error::Rejected {
+                host: target.host.clone(),
+                message: "the firmware URL is empty".to_string(),
+            });
+        }
+
         let dev = self.open(target).await?;
-        dev.firmware_update()
-            .await
-            .map_err(|e| map_err(e, &target.host))?;
-        Ok(())
+        match ota_url {
+            Some(url) => dev.firmware_update_from_url(url).await,
+            None => dev.firmware_update().await,
+        }
+        .map_err(|e| map_err(e, &target.host))
     }
 
     /// Shelly has no single-setting GET; config is one blob. `setting == ""`
@@ -532,5 +541,78 @@ mod tests {
             .expect("firmware_version should succeed against the mock");
 
         assert_eq!(firmware.as_deref(), Some("1.2.3"));
+    }
+
+    const CUSTOM_OTA: &str = "http://192.0.2.20/fw.zip?build=1&channel=x y";
+
+    #[tokio::test]
+    async fn firmware_update_installs_the_requested_url_on_gen1() {
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/shelly");
+                then.status(200)
+                    .json_body(serde_json::json!({ "type": "SHSW-1", "mac": "AABBCCDDEEFF" }));
+            })
+            .await;
+        let custom = server
+            .mock_async(|when, then| {
+                when.method(GET).path("/ota").query_param("url", CUSTOM_OTA);
+                then.status(200).json_body(serde_json::json!({}));
+            })
+            .await;
+
+        let target = DeviceTarget::new(server.address().to_string());
+        ShellyClient::default()
+            .firmware_update(&target, Some(CUSTOM_OTA))
+            .await
+            .expect("custom update");
+
+        custom.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn firmware_update_installs_the_requested_url_on_gen2() {
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method(GET).path("/shelly");
+                then.status(200).json_body(serde_json::json!({
+                    "id": "shellyplus1-abc",
+                    "mac": "AABBCCDDEEFF",
+                    "gen": 2
+                }));
+            })
+            .await;
+        let custom = server
+            .mock_async(|when, then| {
+                when.method(POST)
+                    .path("/rpc/Shelly.Update")
+                    .json_body(serde_json::json!({ "url": CUSTOM_OTA }));
+                then.status(200).json_body(serde_json::Value::Null);
+            })
+            .await;
+
+        let target = DeviceTarget::new(server.address().to_string());
+        ShellyClient::default()
+            .firmware_update(&target, Some(CUSTOM_OTA))
+            .await
+            .expect("custom update");
+
+        custom.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn firmware_update_with_a_blank_url_installs_nothing() {
+        // No mocks: any request to the server would fail differently.
+        let server = MockServer::start_async().await;
+        let target = DeviceTarget::new(server.address().to_string());
+
+        let err = ShellyClient::default()
+            .firmware_update(&target, Some("  "))
+            .await
+            .expect_err("a blank URL names no image");
+
+        assert!(matches!(err, switchkit::Error::Rejected { .. }), "{err:?}");
     }
 }

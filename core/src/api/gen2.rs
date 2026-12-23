@@ -250,6 +250,13 @@ impl Gen2Device {
         Ok(())
     }
 
+    /// Flash the firmware image at `url`.
+    pub async fn firmware_update_from_url(&self, url: &str) -> Result<()> {
+        let params = serde_json::json!({ "url": url });
+        self.rpc_call("Shelly.Update", Some(params)).await?;
+        Ok(())
+    }
+
     pub async fn config_set(&self, key: &str, value: &str) -> Result<serde_json::Value> {
         // Map user-friendly keys to Gen2 RPC config paths, each with the type
         // the device expects there.
