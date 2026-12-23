@@ -493,3 +493,31 @@ fn restore_names_the_components_it_leaves_alone() {
     assert_eq!(result["not_restored"], json!(["relays"]));
     assert_eq!(setup.fake.device(B)["settings"]["name"], "Hall");
 }
+
+#[test]
+fn a_name_that_looks_like_another_type_is_stored_as_text() {
+    let setup = Setup::new(vec![(A, two_switches("Boiler"))], &[(A, "Boiler")]);
+
+    for name in ["101", "true", "false", "nan", "inf", "1e3"] {
+        setup.run(&["config", "set", "name", name, "--host", A]);
+        assert_eq!(
+            setup.fake.device(A)["config"]["sys"]["device"]["name"],
+            name
+        );
+    }
+}
+
+#[test]
+fn a_switch_setting_refuses_anything_but_true_or_false() {
+    let setup = Setup::new(vec![(A, two_switches("Boiler"))], &[(A, "Boiler")]);
+
+    for value in ["nan", "inf", "1", "on"] {
+        let (code, error) = setup.refuse(&["config", "set", "eco_mode", value, "-n", "Boiler"]);
+        assert_eq!(code, 1, "{value}: {error}");
+        assert_eq!(error["kind"], "invalid_input", "{value}: {error}");
+    }
+    assert_eq!(
+        setup.fake.device(A)["config"]["sys"]["device"]["eco_mode"],
+        false
+    );
+}

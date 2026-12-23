@@ -245,11 +245,22 @@ impl Gen2Device {
     }
 
     pub async fn config_set(&self, key: &str, value: &str) -> Result<serde_json::Value> {
-        // Map user-friendly keys to Gen2 RPC config paths
-        let (component, config_key) = match key {
-            "name" => ("sys", "device"),
-            "eco_mode" => ("sys", "device"),
-            "led_status_disable" | "led" => ("sys", "ui"),
+        // Map user-friendly keys to Gen2 RPC config paths, each with the type
+        // the device expects there.
+        let flag = || match value {
+            "true" => Ok(true),
+            "false" => Ok(false),
+            _ => Err(Error::Unsupported {
+                message: format!("invalid value '{value}' for {key}: expected true or false"),
+            }),
+        };
+        let config = match key {
+            "name" => serde_json::json!({ "device": { "name": value } }),
+            "eco_mode" => serde_json::json!({ "device": { "eco_mode": flag()? } }),
+            // Gen3 Mini uses sys.ui, but not all devices support it
+            "led_status_disable" | "led" => {
+                serde_json::json!({ "ui": { "led_status_disable": flag()? } })
+            }
             _ => {
                 return Err(Error::Unsupported {
                     message: format!(
@@ -259,30 +270,9 @@ impl Gen2Device {
             }
         };
 
-        let parsed_value: serde_json::Value = match value {
-            "true" => serde_json::Value::Bool(true),
-            "false" => serde_json::Value::Bool(false),
-            v if v.parse::<f64>().is_ok() => {
-                serde_json::Value::Number(serde_json::Number::from_f64(v.parse().unwrap()).unwrap())
-            }
-            v => serde_json::Value::String(v.to_string()),
-        };
-
-        let config = match key {
-            "name" => serde_json::json!({ component: { config_key: { "name": parsed_value } } }),
-            "eco_mode" => {
-                serde_json::json!({ component: { config_key: { "eco_mode": parsed_value } } })
-            }
-            "led_status_disable" | "led" => {
-                // Gen3 Mini uses sys.ui, but not all devices support it
-                serde_json::json!({ component: { config_key: { "led_status_disable": parsed_value } } })
-            }
-            _ => unreachable!(),
-        };
-
         self.rpc_call(
             "Sys.SetConfig",
-            Some(serde_json::json!({ "config": config[component] })),
+            Some(serde_json::json!({ "config": config })),
         )
         .await
     }
