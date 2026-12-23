@@ -590,3 +590,20 @@ fn was_on_is_null_when_the_previous_state_cannot_be_read() {
     assert_eq!(result[0]["was_on"], Value::Null, "{result}");
     assert_eq!(setup.fake.device(A)["status"]["rgbw:0"]["output"], false);
 }
+
+#[test]
+fn firmware_update_by_address_works_on_a_gen1_device() {
+    let mut device = relay("Porch", false);
+    device["update"] =
+        json!({ "has_update": true, "old_version": "1.0.0", "new_version": "1.1.0" });
+    device["updates"] = json!([]);
+    let setup = Setup::new(vec![(A, device)], &[]);
+
+    let result = setup.run(&["firmware", "update", "--host", A, "--yes"]);
+
+    assert_eq!(result[0]["status"], "updating", "{result}");
+    assert_eq!(
+        setup.fake.device(A)["updates"],
+        json!([[["update", "true"]]])
+    );
+}

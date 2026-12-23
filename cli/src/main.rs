@@ -303,21 +303,31 @@ fn resolve_targets(cli: &Cli) -> Result<Vec<DeviceInfo>> {
     anyhow::bail!("specify --host <IP>, --name <NAME>, or --group <GROUP> to target device(s)")
 }
 
-/// Resolve targets and probe any that need it (e.g. --host without cached info).
+/// Resolve targets like `resolve_targets`, asking any device known only by
+/// address (--host) what it is, so it is addressed with its generation's API.
+async fn resolve_probed_targets(
+    cli: &Cli,
+    http_client: &reqwest::Client,
+) -> Result<Vec<DeviceInfo>> {
+    let mut infos = resolve_targets(cli)?;
+    for info in &mut infos {
+        if info.id.is_empty() {
+            *info = api::probe_device(info.ip, http_client).await?;
+        }
+    }
+    Ok(infos)
+}
+
+/// Resolve and probe targets and open each of them.
 async fn resolve_and_probe_targets(
     cli: &Cli,
     http_client: &reqwest::Client,
     password: &Option<String>,
 ) -> Result<Vec<api::ShellyDevice>> {
-    let infos = resolve_targets(cli)?;
+    let infos = resolve_probed_targets(cli, http_client).await?;
     let mut devices = Vec::with_capacity(infos.len());
 
     for info in infos {
-        let info = if info.id.is_empty() {
-            api::probe_device(info.ip, http_client).await?
-        } else {
-            info
-        };
         warn_if_auth_required(&info, password);
         devices.push(api::create_device(
             info,
@@ -1348,7 +1358,7 @@ async fn cmd_firmware(
             let infos = if all || cli.group.is_some() {
                 resolve_all_or_group(cli)?
             } else {
-                resolve_targets(cli)?
+                resolve_probed_targets(cli, http_client).await?
             };
 
             let mut results = Vec::new();
