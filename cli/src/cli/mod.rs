@@ -140,9 +140,9 @@ pub enum Command {
         #[arg(long, short = 'a')]
         all: bool,
 
-        /// Meter ID (default: 0)
-        #[arg(long, default_value = "0")]
-        id: u8,
+        /// Meter ID (default: 0, or every meter with --all or --group)
+        #[arg(long)]
+        id: Option<u8>,
     },
 
     /// Show total energy consumption (kWh) across devices

@@ -994,7 +994,7 @@ async fn cmd_power(
     http_client: &reqwest::Client,
     password: &Option<String>,
     all: bool,
-    id: u8,
+    id: Option<u8>,
     json_output: bool,
 ) -> Result<()> {
     if all || cli.group.is_some() {
@@ -1024,11 +1024,14 @@ async fn cmd_power(
             .map(|info| {
                 let device =
                     api::create_device(info.clone(), http_client.clone(), password.clone());
-                let num_meters = info.num_meters;
+                let meters: Vec<u8> = match id {
+                    Some(id) => vec![id],
+                    None => (0..info.num_meters).collect(),
+                };
                 async move {
                     let mut readings = Vec::new();
-                    for meter_id in 0..num_meters {
-                        readings.push((meter_id, device.power(meter_id).await));
+                    for meter_id in meters {
+                        readings.push((meter_id, read_meter(&device, meter_id).await));
                     }
                     readings
                 }
@@ -1038,6 +1041,18 @@ async fn cmd_power(
 
         let mut results = Vec::new();
         for (info, readings) in devices.iter().zip(all_readings.iter()) {
+            if readings.is_empty() {
+                if json_output {
+                    results.push(serde_json::json!({
+                        "device": info.display_name(),
+                        "ip": info.ip.to_string(),
+                        "power": null,
+                        "note": "no meter",
+                    }));
+                } else {
+                    println!("{:<30} no meter", info.display_name());
+                }
+            }
             for (meter_id, result) in readings {
                 let label = if info.num_meters > 1 {
                     format!("{} [{}]", info.display_name(), meter_id)
@@ -1078,8 +1093,7 @@ async fn cmd_power(
         }
     } else {
         let device = resolve_single_target(cli, http_client, password).await?;
-        validate_meter_id(device.info(), id)?;
-        let reading = device.power(id).await?;
+        let reading = read_meter(&device, id.unwrap_or(0)).await?;
 
         if json_output {
             output::print_json_success(&reading);
@@ -1089,6 +1103,12 @@ async fn cmd_power(
     }
 
     Ok(())
+}
+
+/// Read one meter of a device, refusing an ID the device does not have.
+async fn read_meter(device: &api::ShellyDevice, id: u8) -> Result<model::PowerReading> {
+    validate_meter_id(device.info(), id)?;
+    Ok(device.power(id).await?)
 }
 
 async fn cmd_energy(

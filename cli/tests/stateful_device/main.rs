@@ -812,6 +812,64 @@ fn metered_pair() -> Setup {
     setup
 }
 
+/// (device, meter, watts) per reading, with `None` watts for a reported error.
+fn readings(results: &Value) -> Vec<(String, u64, Option<f64>)> {
+    results
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| {
+            (
+                entry["device"].as_str().unwrap().to_string(),
+                entry["meter_id"].as_u64().unwrap(),
+                entry["power"]["power_watts"].as_f64(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn power_of_several_devices_reads_only_the_given_meter() {
+    let setup = metered_pair();
+    let boiler = |meter, watts| ("Boiler".to_string(), meter, watts);
+    let porch = |meter, watts| ("Porch".to_string(), meter, watts);
+
+    for target in [["-g", "both"].as_slice(), &["--all"]] {
+        let results = setup.run(&[&["power"], target, &["--id", "1"]].concat());
+        assert_eq!(
+            readings(&results),
+            [boiler(1, Some(9.0)), porch(1, None)],
+            "{target:?}: {results}"
+        );
+        let error = results[1]["error"].as_str().unwrap();
+        assert!(error.contains("meter ID 1 is out of range"), "{error}");
+
+        let results = setup.run(&[&["power"], target, &["--id", "0"]].concat());
+        assert_eq!(
+            readings(&results),
+            [boiler(0, Some(5.0)), porch(0, Some(3.0))],
+            "{target:?}: {results}"
+        );
+
+        let results = setup.run(&[&["power"], target].concat());
+        assert_eq!(
+            readings(&results),
+            [
+                boiler(0, Some(5.0)),
+                boiler(1, Some(9.0)),
+                porch(0, Some(3.0))
+            ],
+            "{target:?}: {results}"
+        );
+    }
+
+    assert_eq!(setup.run(&["power", "-n", "Boiler"])["power_watts"], 5.0);
+    assert_eq!(
+        setup.run(&["power", "-n", "Boiler", "--id", "1"])["power_watts"],
+        9.0
+    );
+}
+
 /// Make the cache record `name` as having neither outputs nor meters.
 fn strip_components(setup: &Setup, name: &str) {
     let path = setup.config_dir().join("devices.json");
@@ -824,6 +882,22 @@ fn strip_components(setup: &Setup, name: &str) {
     info.num_outputs = 0;
     info.num_meters = 0;
     std::fs::write(&path, serde_json::to_string(&cache).unwrap()).unwrap();
+}
+
+#[test]
+fn a_device_without_a_meter_is_reported_as_such() {
+    let setup = metered_pair();
+    strip_components(&setup, "Porch");
+
+    let results = setup.run(&["power", "-g", "both"]);
+    let porch = &results.as_array().unwrap()[2];
+    assert_eq!(porch["device"], "Porch", "{results}");
+    assert_eq!(porch["power"], Value::Null, "{results}");
+    assert_eq!(porch["note"], "no meter", "{results}");
+
+    let results = setup.run(&["power", "-g", "both", "--id", "0"]);
+    let error = results[1]["error"].as_str().unwrap_or_default();
+    assert!(error.contains("has 0 meters"), "{results}");
 }
 
 #[test]

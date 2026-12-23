@@ -174,7 +174,9 @@ fn gen1(device: &mut Value, path: &str, query: &str) -> Option<Value> {
                 "num_outputs": device["relays"].as_array()?.len(),
             }));
         }
-        "status" => return Some(json!({ "update": device["update"] })),
+        "status" => {
+            return Some(json!({ "update": device["update"], "meters": device["meters"] }));
+        }
         "ota" => {
             device["updates"].as_array_mut()?.push(json!(query));
             return Some(json!({ "status": "updating" }));
