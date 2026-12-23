@@ -114,6 +114,8 @@ shelly light status -n "Desk Lamp"
 ```bash
 shelly watch                       # Interactive dashboard
 shelly health                      # Health check all devices
+shelly health -n "Kitchen Light"   # ...or one (--host, --name or --group)
+shelly watch -g lights             # Dashboard of one group
 shelly power -a                    # Power usage for all devices
 shelly energy -a                   # Total energy (kWh) per device
 shelly info -n "Kitchen Light"     # Detailed device info

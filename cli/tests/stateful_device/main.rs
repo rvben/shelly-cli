@@ -607,3 +607,53 @@ fn firmware_update_by_address_works_on_a_gen1_device() {
         json!([[["update", "true"]]])
     );
 }
+
+/// A Gen2 and two Gen1 devices, the Gen1 ones also grouped as "outside".
+fn three_devices() -> Setup {
+    let setup = Setup::new(
+        vec![
+            (A, two_switches("Boiler")),
+            (B, relay("Porch", false)),
+            (C, relay("Shed", false)),
+        ],
+        &[(A, "Boiler"), (B, "Porch"), (C, "Shed")],
+    );
+    setup.run(&["group", "add", "outside", "Porch", "Shed"]);
+    setup
+}
+
+#[test]
+fn health_covers_only_the_given_device() {
+    let setup = three_devices();
+    let checked = |args: &[&str]| {
+        let reports = setup.run(args);
+        let mut ips: Vec<String> = reports
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|report| {
+                assert_eq!(report["online"], true, "{report}");
+                report["ip"].as_str().unwrap().to_string()
+            })
+            .collect();
+        ips.sort();
+        ips
+    };
+
+    assert_eq!(checked(&["health", "--host", B]), [B]);
+    assert_eq!(checked(&["health", "--host", A]), [A]);
+    assert_eq!(checked(&["health", "-n", "Shed"]), [C]);
+    assert_eq!(checked(&["health", "-g", "outside"]), [B, C]);
+    assert_eq!(checked(&["health"]), [A, B, C]);
+}
+
+#[test]
+fn watch_resolves_the_given_name() {
+    let setup = three_devices();
+    let (code, error) = setup.refuse(&["watch", "-n", "Cellar"]);
+    assert_eq!(
+        (code, &error["kind"]),
+        (1, &json!("device_not_found")),
+        "{error}"
+    );
+}

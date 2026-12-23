@@ -339,6 +339,19 @@ async fn resolve_and_probe_targets(
     Ok(devices)
 }
 
+/// The devices a dashboard command covers: the ones asked for, or else every
+/// cached device.
+async fn resolve_requested_or_all(
+    cli: &Cli,
+    http_client: &reqwest::Client,
+) -> Result<Vec<DeviceInfo>> {
+    if cli.host.is_some() || cli.name.is_some() {
+        resolve_probed_targets(cli, http_client).await
+    } else {
+        resolve_all_or_group(cli)
+    }
+}
+
 /// Print a warning when a device requires authentication but no password was provided.
 fn warn_if_auth_required(info: &DeviceInfo, password: &Option<String>) {
     if info.auth_enabled && password.is_none() {
@@ -2057,7 +2070,7 @@ async fn cmd_watch(
     mut password_arg: Option<String>,
     interval_secs: u64,
 ) -> Result<()> {
-    let devices = resolve_all_or_group(cli)?;
+    let devices = resolve_requested_or_all(cli, http_client).await?;
     let interval = Duration::from_secs(interval_secs);
     loop {
         let saved_password = config::load_config()?.auth.password;
@@ -2101,7 +2114,7 @@ async fn cmd_health(
     password: &Option<String>,
     json_output: bool,
 ) -> Result<()> {
-    let devices = resolve_all_or_group(cli)?;
+    let devices = resolve_requested_or_all(cli, http_client).await?;
 
     let handles: Vec<_> = devices
         .iter()

@@ -217,7 +217,7 @@ pub enum Command {
         yes: bool,
     },
 
-    /// Live-updating dashboard of all devices
+    /// Live-updating dashboard of all devices, or of the targeted ones
     Watch {
         /// Refresh interval in seconds
         #[arg(long, default_value = "2")]
@@ -227,7 +227,8 @@ pub enum Command {
     /// Show detailed information about a device
     Info,
 
-    /// Check device health (temperature, WiFi, firmware, online status)
+    /// Check the health (temperature, WiFi, firmware, online status) of all
+    /// devices, or of the targeted ones
     Health,
 
     /// Output a machine-readable JSON description of all commands, arguments, and error kinds
