@@ -361,6 +361,14 @@ fn resolve_all_or_group(cli: &Cli) -> Result<Vec<DeviceInfo>> {
     Ok(devices)
 }
 
+/// The previous state of an output as shown to a person.
+fn was_label(was_on: Option<bool>, color: bool) -> String {
+    match was_on {
+        Some(on) => colored_on_off(on, color),
+        None => "unknown".to_string(),
+    }
+}
+
 fn colored_on_off(on: bool, color: bool) -> String {
     let color = color && output::use_color();
     if on {
@@ -694,8 +702,8 @@ async fn cmd_switch(
                         .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
                 } else {
                     let on_label = colored_on_off(true, !json_output);
-                    let was_label = colored_on_off(result.was_on, !json_output);
-                    println!("{name}: Switch {id} {on_label} (was {was_label})");
+                    let was = was_label(result.was_on, !json_output);
+                    println!("{name}: Switch {id} {on_label} (was {was})");
                 }
             }
             SwitchAction::Off { id } => {
@@ -705,8 +713,8 @@ async fn cmd_switch(
                         .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
                 } else {
                     let off_label = colored_on_off(false, !json_output);
-                    let was_label = colored_on_off(result.was_on, !json_output);
-                    println!("{name}: Switch {id} {off_label} (was {was_label})");
+                    let was = was_label(result.was_on, !json_output);
+                    println!("{name}: Switch {id} {off_label} (was {was})");
                 }
             }
             SwitchAction::Toggle { id } => {
@@ -715,13 +723,13 @@ async fn cmd_switch(
                     json_results
                         .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
                 } else {
-                    let was_label = colored_on_off(result.was_on, !json_output);
+                    let was = was_label(result.was_on, !json_output);
                     let toggled = if output::use_color() {
                         "TOGGLED".cyan().to_string()
                     } else {
                         "TOGGLED".to_string()
                     };
-                    println!("{name}: Switch {id} {toggled} (was {was_label})");
+                    println!("{name}: Switch {id} {toggled} (was {was})");
                 }
             }
         }
@@ -785,8 +793,8 @@ async fn cmd_light(
                         .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
                 } else {
                     let on_label = colored_on_off(true, !json_output);
-                    let was_label = colored_on_off(result.was_on, !json_output);
-                    println!("{name}: Light {id} {on_label} (was {was_label})");
+                    let was = was_label(result.was_on, !json_output);
+                    println!("{name}: Light {id} {on_label} (was {was})");
                 }
             }
             LightAction::Off { .. } => {
@@ -800,8 +808,8 @@ async fn cmd_light(
                         .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
                 } else {
                     let off_label = colored_on_off(false, !json_output);
-                    let was_label = colored_on_off(result.was_on, !json_output);
-                    println!("{name}: Light {id} {off_label} (was {was_label})");
+                    let was = was_label(result.was_on, !json_output);
+                    println!("{name}: Light {id} {off_label} (was {was})");
                 }
             }
             LightAction::Toggle { .. } => {
@@ -810,13 +818,13 @@ async fn cmd_light(
                     json_results
                         .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
                 } else {
-                    let was_label = colored_on_off(result.was_on, !json_output);
+                    let was = was_label(result.was_on, !json_output);
                     let toggled = if output::use_color() {
                         "TOGGLED".cyan().to_string()
                     } else {
                         "TOGGLED".to_string()
                     };
-                    println!("{name}: Light {id} {toggled} (was {was_label})");
+                    println!("{name}: Light {id} {toggled} (was {was})");
                 }
             }
             LightAction::Set { args } => {

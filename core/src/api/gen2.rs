@@ -114,10 +114,7 @@ impl Gen2Device {
         let params = serde_json::json!({ "id": id, "on": on });
         let resp = self.rpc_call("Switch.Set", Some(params)).await?;
 
-        let was_on = resp
-            .get("was_on")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let was_on = resp.get("was_on").and_then(|v| v.as_bool());
 
         Ok(SwitchResult { was_on })
     }
@@ -126,10 +123,7 @@ impl Gen2Device {
         let params = serde_json::json!({ "id": id });
         let resp = self.rpc_call("Switch.Toggle", Some(params)).await?;
 
-        let was_on = resp
-            .get("was_on")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        let was_on = resp.get("was_on").and_then(|v| v.as_bool());
 
         Ok(SwitchResult { was_on })
     }
@@ -146,25 +140,37 @@ impl Gen2Device {
         params: &LightParams,
     ) -> Result<SwitchResult> {
         let body = build_set_body(kind, id, params);
-        let method = format!("{}.Set", kind.rpc_namespace());
-        let resp = self.rpc_call(&method, Some(body)).await?;
-        let was_on = resp
-            .get("was_on")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        Ok(SwitchResult { was_on })
+        self.light_write(kind, id, "Set", body).await
     }
 
     pub async fn light_toggle(&self, kind: LightKind, id: u8) -> Result<SwitchResult> {
-        let method = format!("{}.Toggle", kind.rpc_namespace());
-        let resp = self
-            .rpc_call(&method, Some(serde_json::json!({ "id": id })))
+        self.light_write(kind, id, "Toggle", serde_json::json!({ "id": id }))
+            .await
+    }
+
+    /// Call a light write method. The light components answer `null`, so the
+    /// previous state is read first; a failed read does not stop the command.
+    async fn light_write(
+        &self,
+        kind: LightKind,
+        id: u8,
+        verb: &str,
+        body: serde_json::Value,
+    ) -> Result<SwitchResult> {
+        let namespace = kind.rpc_namespace();
+        let before = self
+            .rpc_call(
+                &format!("{namespace}.GetStatus"),
+                Some(serde_json::json!({ "id": id })),
+            )
+            .await
+            .ok()
+            .and_then(|status| status.get("output")?.as_bool());
+
+        self.rpc_call(&format!("{namespace}.{verb}"), Some(body))
             .await?;
-        let was_on = resp
-            .get("was_on")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        Ok(SwitchResult { was_on })
+
+        Ok(SwitchResult { was_on: before })
     }
 
     pub async fn light_status(&self, kind: LightKind, id: u8) -> Result<LightStatus> {

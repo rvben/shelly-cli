@@ -167,7 +167,11 @@ async fn watch_loop(
                                 let switch_id = row.switch_id;
                                 match device.switch_toggle(switch_id).await {
                                     Ok(result) => {
-                                        let new_state = if result.was_on { "OFF" } else { "ON" };
+                                        let new_state = match result.was_on {
+                                            Some(true) => "OFF",
+                                            Some(false) => "ON",
+                                            None => "unknown",
+                                        };
                                         status_msg = Some((
                                             format!(
                                                 "toggled {} → {}",

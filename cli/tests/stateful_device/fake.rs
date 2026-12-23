@@ -265,11 +265,15 @@ fn gen2(device: &mut Value, path: &str, params: &Value) -> Option<Value> {
         return Some(json!({ "restart_required": false }));
     }
 
+    let unreadable = device["status_unreadable"] == true;
     let Some(status) = device["status"].get_mut(&key) else {
         return Some(error(-105, "Argument 'id' not found"));
     };
     let was_on = status["output"].as_bool();
     match verb {
+        "GetStatus" if unreadable => {
+            return Some(error(-114, "Method GetStatus failed"));
+        }
         "GetStatus" => return Some(status.clone()),
         "Toggle" => status["output"] = json!(!was_on?),
         "Set" => {

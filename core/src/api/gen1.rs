@@ -94,10 +94,16 @@ impl Gen1Device {
     }
 
     pub async fn switch_set(&self, id: u8, on: bool) -> Result<SwitchResult> {
-        let turn = if on { "on" } else { "off" };
-        let resp = self.get_json(&format!("/relay/{id}?turn={turn}")).await?;
+        // The reply describes the relay after the command, so the previous
+        // state has to be read first. A failed read does not stop the command.
+        let was_on = self
+            .get_json(&format!("/relay/{id}"))
+            .await
+            .ok()
+            .and_then(|relay| relay.get("ison")?.as_bool());
 
-        let was_on = resp.get("ison").and_then(|v| v.as_bool()).unwrap_or(false);
+        let turn = if on { "on" } else { "off" };
+        self.get_json(&format!("/relay/{id}?turn={turn}")).await?;
 
         Ok(SwitchResult { was_on })
     }
@@ -105,7 +111,8 @@ impl Gen1Device {
     pub async fn switch_toggle(&self, id: u8) -> Result<SwitchResult> {
         let resp = self.get_json(&format!("/relay/{id}?turn=toggle")).await?;
 
-        let was_on = resp.get("ison").and_then(|v| v.as_bool()).unwrap_or(false);
+        // `ison` is the state after the toggle.
+        let was_on = resp.get("ison").and_then(|v| v.as_bool()).map(|on| !on);
 
         Ok(SwitchResult { was_on })
     }

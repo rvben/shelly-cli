@@ -546,3 +546,47 @@ fn gen1_values_with_url_characters_arrive_whole() {
     }
     assert_eq!(setup.fake.device(A)["settings"]["eco_mode_enabled"], false);
 }
+
+#[test]
+fn was_on_is_the_state_before_the_command() {
+    let setup = Setup::new(
+        vec![
+            (A, relay("Porch", false)),
+            (B, two_switches("Boiler")),
+            (C, rgbw(true)),
+        ],
+        &[(A, "Porch"), (B, "Boiler"), (C, "Strip")],
+    );
+    let was_on = |args: &[&str]| setup.run(args)[0]["was_on"].clone();
+
+    for (verb, before) in [
+        ("on", false),
+        ("on", true),
+        ("off", true),
+        ("off", false),
+        ("toggle", false),
+        ("toggle", true),
+    ] {
+        assert_eq!(was_on(&[verb, "Porch"]), before, "Gen1 {verb}");
+        assert_eq!(was_on(&[verb, "Boiler"]), before, "Gen2 {verb}");
+    }
+    for (verb, before) in [("on", true), ("off", true), ("toggle", false)] {
+        assert_eq!(
+            was_on(&["light", verb, "-n", "Strip"]),
+            before,
+            "light {verb}"
+        );
+    }
+}
+
+#[test]
+fn was_on_is_null_when_the_previous_state_cannot_be_read() {
+    let mut strip = rgbw(true);
+    strip["status_unreadable"] = json!(true);
+    let setup = Setup::new(vec![(A, strip)], &[(A, "Strip")]);
+
+    let result = setup.run(&["light", "off", "-n", "Strip"]);
+
+    assert_eq!(result[0]["was_on"], Value::Null, "{result}");
+    assert_eq!(setup.fake.device(A)["status"]["rgbw:0"]["output"], false);
+}

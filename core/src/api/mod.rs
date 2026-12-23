@@ -26,7 +26,9 @@ pub struct RestoreReport {
 
 #[derive(Debug, Clone)]
 pub struct SwitchResult {
-    pub was_on: bool,
+    /// The output's state before the command, or `None` if the device did not
+    /// say and it could not be read.
+    pub was_on: Option<bool>,
 }
 
 #[derive(Debug, Clone)]

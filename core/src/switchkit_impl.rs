@@ -262,9 +262,8 @@ impl SmartDevice for ShellyClient {
     }
 
     /// Issues the power action, then reads back the CONFIRMED post-change
-    /// state via `switch_status` rather than trusting `SwitchResult.was_on`
-    /// (the previous state for Gen2's `Switch.Set`/`Switch.Toggle`, with
-    /// inconsistent semantics across generations).
+    /// state via `switch_status`: `SwitchResult.was_on` describes the state
+    /// before the action.
     async fn set_power(
         &self,
         target: &DeviceTarget,

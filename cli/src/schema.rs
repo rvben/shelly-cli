@@ -40,35 +40,35 @@ fn build_metadata() -> HashMap<&'static str, CommandMeta> {
             "power_watts" => "number | null",
         ]),
         meta!("switch on", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("switch off", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("switch toggle", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("on", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("off", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("toggle", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("light status", mutating: false, fields: [
             "device" => "string", "id" => "integer", "output" => "boolean",
             "brightness" => "number | null", "rgb" => "array | null",
         ]),
         meta!("light on", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("light off", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("light toggle", mutating: true, fields: [
-            "device" => "string", "was_on" => "boolean",
+            "device" => "string", "was_on" => "boolean | null",
         ]),
         meta!("light set", mutating: true, fields: [
             "device" => "string", "id" => "integer",
