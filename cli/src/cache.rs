@@ -1,3 +1,4 @@
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -33,6 +34,17 @@ pub fn save_devices(devices: &[DeviceInfo]) -> Result<()> {
     let data = serde_json::to_string_pretty(devices)?;
     std::fs::write(&path, data)?;
     Ok(())
+}
+
+/// Record the name a device now has, so it is found by it without another
+/// discovery. A device that is not cached is left out.
+pub fn set_device_name(ip: IpAddr, name: Option<&str>) {
+    if let Ok(mut devices) = load_devices()
+        && let Some(cached) = devices.iter_mut().find(|d| d.ip == ip)
+    {
+        cached.name = name.filter(|n| !n.is_empty()).map(str::to_string);
+        let _ = save_devices(&devices);
+    }
 }
 
 /// The one device `name` refers to, ignoring case: the device with that exact

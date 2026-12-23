@@ -1587,6 +1587,9 @@ async fn cmd_config(
         ConfigAction::Set { key, value } => {
             let device = resolve_single_target(cli, http_client, password).await?;
             device.config_set(&key, &value).await?;
+            if key == "name" {
+                cache::set_device_name(device.info().ip, Some(&value));
+            }
             if json_output {
                 output::print_json_success(&serde_json::json!({
                     "device": device.info().display_name(),
@@ -1944,6 +1947,15 @@ async fn cmd_restore(
     }
 
     let report = device.config_restore(config).await?;
+    // A backup carries the device's name, so read back what it is called now,
+    // also when another part of the restore failed.
+    if let Ok(current) = device.config_get().await {
+        let name = match info.generation {
+            model::DeviceGeneration::Gen1 => &current["name"],
+            _ => &current["sys"]["device"]["name"],
+        };
+        cache::set_device_name(info.ip, name.as_str());
+    }
     if !report.failed.is_empty() {
         return Err(errors::IncompleteRestore {
             device: info.display_name().to_string(),
@@ -2123,13 +2135,7 @@ async fn cmd_rename(
     let old_name = device.info().display_name().to_string();
     device.set_name(new_name).await?;
 
-    // Update the cached device list with the new name
-    if let Ok(mut devices) = cache::load_devices()
-        && let Some(cached) = devices.iter_mut().find(|d| d.ip == device.info().ip)
-    {
-        cached.name = Some(new_name.to_string());
-        let _ = cache::save_devices(&devices);
-    }
+    cache::set_device_name(device.info().ip, Some(new_name));
 
     if json_output {
         output::print_json_success(&serde_json::json!({

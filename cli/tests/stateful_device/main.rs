@@ -567,7 +567,7 @@ fn gen1_values_with_url_characters_arrive_whole() {
         setup
             .fake
             .edit(A, |device| device["settings"]["name"] = json!("changed"));
-        setup.run(&["restore", "backup.json", "-n", "Porch", "--yes"]);
+        setup.run(&["restore", "backup.json", "-n", value, "--yes"]);
         assert_eq!(name(), value);
     }
     assert_eq!(setup.fake.device(A)["settings"]["eco_mode_enabled"], false);
@@ -769,4 +769,30 @@ fn a_group_matching_no_device_is_invalid_input() {
         (1, &json!("invalid_input")),
         "{error}"
     );
+}
+
+#[test]
+fn config_set_name_is_found_under_the_new_name() {
+    let setup = three_devices();
+    setup.run(&["config", "set", "name", "Water Heater", "-n", "Boiler"]);
+    setup.run(&["config", "set", "name", "Front Door", "-n", "Porch"]);
+
+    setup.run(&["on", "Water Heater"]);
+    setup.run(&["on", "Front Door"]);
+    assert_eq!(setup.fake.device(A)["status"]["switch:0"]["output"], true);
+    assert_eq!(setup.fake.device(B)["relays"], json!([true]));
+}
+
+#[test]
+fn restored_name_is_the_one_found_afterwards() {
+    let setup = three_devices();
+    for (old, new) in [("Boiler", "Water Heater"), ("Porch", "Front Door")] {
+        let backup = setup.run(&["backup", "-n", old, "--dir", "out"]);
+        setup.run(&["rename", new, "-n", old, "--yes"]);
+        let file = backup["file"].as_str().unwrap();
+        setup.run(&["restore", file, "-n", new, "--yes"]);
+        setup.run(&["on", old]);
+    }
+    assert_eq!(setup.fake.device(A)["status"]["switch:0"]["output"], true);
+    assert_eq!(setup.fake.device(B)["relays"], json!([true]));
 }
