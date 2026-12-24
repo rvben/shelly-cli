@@ -34,6 +34,16 @@ pub fn print_json_success<T: serde::Serialize>(data: &T) {
     println!("{}", serde_json::to_string_pretty(&envelope).unwrap());
 }
 
+/// Print the results of a change that did not take on every device, with
+/// `ok` false. The error envelope follows on stderr.
+pub fn print_json_failure<T: serde::Serialize>(data: &T) {
+    let envelope = serde_json::json!({
+        "ok": false,
+        "data": data,
+    });
+    println!("{}", serde_json::to_string_pretty(&envelope).unwrap());
+}
+
 /// Emit the structured error envelope as the last line of stderr.
 ///
 /// The envelope is always a single compact JSON line so it is mechanically

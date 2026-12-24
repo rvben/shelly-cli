@@ -137,6 +137,15 @@ impl Setup {
         )
     }
 
+    /// Run a change that has to fail for some members only, and return the
+    /// result of each.
+    fn partly(&self, args: &[&str]) -> Vec<Value> {
+        let (answer, code, kind) = self.fail(args);
+        assert_eq!((code, kind.as_str()), (4, "partial_failure"), "{args:?}");
+        assert_eq!(answer["ok"], false, "{args:?}: {answer}");
+        answer["data"].as_array().unwrap().clone()
+    }
+
     /// The commands among `commands` that were not turned down as invalid input
     /// before any device was asked anything.
     fn not_refused(&self, commands: &[&[&str]]) -> Vec<String> {
@@ -1055,4 +1064,110 @@ fn light_arguments_no_device_could_take_are_refused_before_any_request() {
         ]),
         Vec::<String>::new()
     );
+}
+
+/// (device, whether it reported an error) per member result.
+fn outcomes(results: &[Value]) -> Vec<(&str, bool)> {
+    results
+        .iter()
+        .map(|entry| {
+            (
+                entry["device"].as_str().unwrap(),
+                entry.get("error").is_some(),
+            )
+        })
+        .collect()
+}
+
+/// A group whose first member does not answer, followed by two that do.
+fn group_with_a_dead_first_member() -> Setup {
+    let setup = three_devices();
+    setup.run(&["group", "add", "mix", "Porch", "Boiler", "Shed"]);
+    setup.fake.edit(B, |device| device["down"] = json!(true));
+    setup
+}
+
+#[test]
+fn a_failed_member_does_not_keep_the_others_from_switching() {
+    let setup = group_with_a_dead_first_member();
+    let boiler = || setup.fake.device(A)["status"]["switch:0"]["output"].clone();
+    let shed = || setup.fake.device(C)["relays"][0].clone();
+    let failed_porch = [("Porch", true), ("Boiler", false), ("Shed", false)];
+
+    for (command, expected) in [
+        (["switch", "on"].as_slice(), true),
+        (&["switch", "off"], false),
+        (&["switch", "toggle"], true),
+        (&["off"], false),
+        (&["on"], true),
+        (&["toggle"], false),
+    ] {
+        let results = setup.partly(&[command, &["-g", "mix"]].concat());
+        assert_eq!(outcomes(&results), failed_porch, "{command:?}");
+        assert_eq!(results[0]["ip"], B, "{command:?}");
+        assert_eq!(results[1]["was_on"], !expected, "{command:?}");
+        assert_eq!(boiler(), expected, "{command:?}");
+        assert_eq!(shed(), expected, "{command:?}");
+    }
+
+    // Reading is not a change: the failure is in the answer only.
+    let results = setup.run(&["switch", "status", "-g", "mix"]);
+    assert_eq!(outcomes(results.as_array().unwrap()), failed_porch);
+}
+
+#[test]
+fn a_member_without_the_switch_fails_alone() {
+    let setup = three_devices();
+    setup.run(&["group", "add", "mix", "Porch", "Boiler", "Shed"]);
+
+    let results = setup.partly(&["switch", "off", "-g", "mix", "--id", "1"]);
+    assert_eq!(
+        outcomes(&results),
+        [("Porch", true), ("Boiler", false), ("Shed", true)]
+    );
+    assert_eq!(setup.fake.device(A)["status"]["switch:1"]["output"], false);
+
+    // No member has it: nothing completed, so this is not a partial failure.
+    let (answer, code, kind) = setup.fail(&["switch", "on", "-g", "mix", "--id", "5"]);
+    assert_eq!((code, kind.as_str()), (1, "invalid_input"), "{answer}");
+    assert_eq!(answer["data"].as_array().unwrap().len(), 3, "{answer}");
+    assert_eq!(
+        setup
+            .run(&["switch", "status", "-g", "mix", "--id", "5"])
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+
+    let (answer, code, kind) = setup.fail(&["switch", "on", "-n", "Porch", "--id", "5"]);
+    assert_eq!((code, kind.as_str()), (1, "invalid_input"));
+    assert_eq!(answer, Value::Null);
+}
+
+#[test]
+fn light_commands_reach_every_member_that_has_the_light() {
+    let mut dead = rgbw(false);
+    dead["down"] = json!(true);
+    let setup = Setup::new(
+        vec![(A, relay("Porch", false)), (B, dead), (C, rgbw(false))],
+        &[(A, "Porch"), (B, "Attic"), (C, "Strip")],
+    );
+    setup.run(&["group", "add", "lamps", "Porch", "Attic", "Strip"]);
+    let strip = || setup.fake.device(C)["status"]["rgbw:0"].clone();
+    let expected = [("Porch", true), ("Attic", true), ("Strip", false)];
+
+    for (command, field, value) in [
+        (["on"].as_slice(), "output", json!(true)),
+        (&["off"], "output", json!(false)),
+        (&["toggle"], "output", json!(true)),
+        (&["set", "--brightness", "55"], "brightness", json!(55)),
+    ] {
+        let results = setup.partly(&[&["light"], command, &["-g", "lamps"]].concat());
+        assert_eq!(outcomes(&results), expected, "{command:?}");
+        assert_eq!(strip()[field], value, "{command:?}");
+    }
+
+    let results = setup.run(&["light", "status", "-g", "lamps"]);
+    assert_eq!(outcomes(results.as_array().unwrap()), expected);
 }

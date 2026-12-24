@@ -178,7 +178,16 @@ fn gen1(device: &mut Value, path: &str, query: &str) -> Option<Value> {
             }));
         }
         "status" => {
-            return Some(json!({ "update": device["update"], "meters": device["meters"] }));
+            let relays: Vec<Value> = device["relays"]
+                .as_array()?
+                .iter()
+                .map(|on| json!({ "ison": on }))
+                .collect();
+            return Some(json!({
+                "relays": relays,
+                "update": device["update"],
+                "meters": device["meters"],
+            }));
         }
         "reboot" => {
             device["reboots"] = json!(device["reboots"].as_u64().unwrap_or(0) + 1);

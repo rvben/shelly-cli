@@ -53,6 +53,34 @@ impl std::fmt::Display for InvalidInput {
 
 impl std::error::Error for InvalidInput {}
 
+/// A change over several devices that did not take on all of them.
+#[derive(Debug)]
+pub struct FailedMembers {
+    /// How many devices the command tried.
+    pub total: usize,
+    /// Each device that failed, by name, and why.
+    pub failed: Vec<(String, anyhow::Error)>,
+}
+
+impl std::fmt::Display for FailedMembers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let failed: Vec<String> = self
+            .failed
+            .iter()
+            .map(|(device, error)| format!("{device} ({error:#})"))
+            .collect();
+        write!(
+            f,
+            "{} of {} devices failed: {}",
+            self.failed.len(),
+            self.total,
+            failed.join(", ")
+        )
+    }
+}
+
+impl std::error::Error for FailedMembers {}
+
 /// A restore in which at least one part of the backup could not be written.
 #[derive(Debug)]
 pub struct IncompleteRestore {
@@ -200,6 +228,24 @@ pub fn classify_error(err: &anyhow::Error) -> CliError {
             message: invalid.to_string(),
             hint: None,
             exit_code: 1,
+        };
+    }
+
+    if let Some(members) = err.downcast_ref::<FailedMembers>() {
+        let message = members.to_string();
+        // With no device changed this is not a partial failure: report the
+        // kind of the first one.
+        return match members.failed.first() {
+            Some((_, first)) if members.failed.len() == members.total => CliError {
+                message,
+                ..classify_error(first)
+            },
+            _ => CliError {
+                kind: "partial_failure",
+                message,
+                hint: None,
+                exit_code: 4,
+            },
         };
     }
 

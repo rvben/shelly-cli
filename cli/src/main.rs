@@ -779,6 +779,53 @@ async fn cmd_status(
     Ok(())
 }
 
+/// What each device answered to a command that covers several of them. One
+/// device failing does not keep the others from being tried.
+#[derive(Default)]
+struct Members {
+    results: Vec<serde_json::Value>,
+    failed: Vec<(String, anyhow::Error)>,
+}
+
+impl Members {
+    fn fail(&mut self, info: &DeviceInfo, error: anyhow::Error, json_output: bool) {
+        let name = info.display_name();
+        if !json_output {
+            eprintln!("{name}: error: {error:#}");
+        }
+        self.results.push(serde_json::json!({
+            "device": name,
+            "ip": info.ip.to_string(),
+            "error": format!("{error:#}"),
+        }));
+        self.failed.push((name.to_string(), error));
+    }
+
+    /// Answer a command that only reads: the failures are part of the answer.
+    fn finish_read(self, json_output: bool) {
+        if json_output {
+            output::print_json_success(&self.results);
+        }
+    }
+
+    /// Answer a command that changes devices: it fails if any of them did,
+    /// after listing what happened to each.
+    fn finish_change(self, json_output: bool) -> Result<()> {
+        if self.failed.is_empty() {
+            self.finish_read(json_output);
+            return Ok(());
+        }
+        if json_output {
+            output::print_json_failure(&self.results);
+        }
+        Err(errors::FailedMembers {
+            total: self.results.len(),
+            failed: self.failed,
+        }
+        .into())
+    }
+}
+
 async fn cmd_switch(
     cli: &Cli,
     http_client: &reqwest::Client,
@@ -787,79 +834,83 @@ async fn cmd_switch(
     json_output: bool,
 ) -> Result<()> {
     let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-
-    let mut json_results: Vec<serde_json::Value> = Vec::new();
+    let mut members = Members::default();
 
     for device in &targets {
-        let name = device.info().display_name().to_string();
-        let switch_id = match action {
-            SwitchAction::Status { id }
-            | SwitchAction::On { id }
-            | SwitchAction::Off { id }
-            | SwitchAction::Toggle { id } => id,
-        };
-        validate_switch_id(device.info(), switch_id)?;
-
-        match action {
-            SwitchAction::Status { id } => {
-                let status = device.switch_status(id).await?;
-                if json_output {
-                    json_results.push(serde_json::json!({
-                        "device": name,
-                        "status": status,
-                    }));
-                } else {
-                    if targets.len() > 1 {
-                        print!("{name}: ");
-                    }
-                    output::print_switch_status(&status);
-                }
-            }
-            SwitchAction::On { id } => {
-                let result = device.switch_set(id, true).await?;
-                if json_output {
-                    json_results
-                        .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
-                } else {
-                    let on_label = colored_on_off(true, !json_output);
-                    let was = was_label(result.was_on, !json_output);
-                    println!("{name}: Switch {id} {on_label} (was {was})");
-                }
-            }
-            SwitchAction::Off { id } => {
-                let result = device.switch_set(id, false).await?;
-                if json_output {
-                    json_results
-                        .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
-                } else {
-                    let off_label = colored_on_off(false, !json_output);
-                    let was = was_label(result.was_on, !json_output);
-                    println!("{name}: Switch {id} {off_label} (was {was})");
-                }
-            }
-            SwitchAction::Toggle { id } => {
-                let result = device.switch_toggle(id).await?;
-                if json_output {
-                    json_results
-                        .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
-                } else {
-                    let was = was_label(result.was_on, !json_output);
-                    let toggled = if output::use_color() {
-                        "TOGGLED".cyan().to_string()
-                    } else {
-                        "TOGGLED".to_string()
-                    };
-                    println!("{name}: Switch {id} {toggled} (was {was})");
-                }
-            }
+        match switch_member(device, &action, targets.len() > 1, json_output).await {
+            Ok(entry) => members.results.push(entry),
+            Err(e) if cli.group.is_none() => return Err(e),
+            Err(e) => members.fail(device.info(), e, json_output),
         }
     }
 
-    if json_output {
-        output::print_json_success(&json_results);
+    if matches!(action, SwitchAction::Status { .. }) {
+        members.finish_read(json_output);
+        Ok(())
+    } else {
+        members.finish_change(json_output)
     }
+}
 
-    Ok(())
+/// Run a `switch` action on one device, returning its JSON result.
+async fn switch_member(
+    device: &api::ShellyDevice,
+    action: &SwitchAction,
+    name_status: bool,
+    json_output: bool,
+) -> Result<serde_json::Value> {
+    let name = device.info().display_name();
+    let id = match action {
+        SwitchAction::Status { id }
+        | SwitchAction::On { id }
+        | SwitchAction::Off { id }
+        | SwitchAction::Toggle { id } => *id,
+    };
+    validate_switch_id(device.info(), id)?;
+
+    Ok(match action {
+        SwitchAction::Status { .. } => {
+            let status = device.switch_status(id).await?;
+            if !json_output {
+                if name_status {
+                    print!("{name}: ");
+                }
+                output::print_switch_status(&status);
+            }
+            serde_json::json!({ "device": name, "status": status })
+        }
+        SwitchAction::On { .. } => {
+            let result = device.switch_set(id, true).await?;
+            if !json_output {
+                let on_label = colored_on_off(true, true);
+                let was = was_label(result.was_on, true);
+                println!("{name}: Switch {id} {on_label} (was {was})");
+            }
+            serde_json::json!({ "device": name, "was_on": result.was_on })
+        }
+        SwitchAction::Off { .. } => {
+            let result = device.switch_set(id, false).await?;
+            if !json_output {
+                let off_label = colored_on_off(false, true);
+                let was = was_label(result.was_on, true);
+                println!("{name}: Switch {id} {off_label} (was {was})");
+            }
+            serde_json::json!({ "device": name, "was_on": result.was_on })
+        }
+        SwitchAction::Toggle { .. } => {
+            let result = device.switch_toggle(id).await?;
+            if !json_output {
+                let was = was_label(result.was_on, true);
+                let toggled = if output::use_color() {
+                    "TOGGLED".cyan().to_string()
+                } else {
+                    "TOGGLED".to_string()
+                };
+                println!("{name}: Switch {id} {toggled} (was {was})");
+            }
+            serde_json::json!({ "device": name, "was_on": result.was_on })
+        }
+    })
 }
 
 async fn cmd_light(
@@ -874,112 +925,118 @@ async fn cmd_light(
         check_light_args(args, matches!(action, LightAction::Set { .. }))?;
     }
     let targets = resolve_and_probe_targets(cli, http_client, password).await?;
-    let mut json_results: Vec<serde_json::Value> = Vec::new();
+    let mut members = Members::default();
 
     for device in &targets {
-        let name = device.info().display_name().to_string();
-        let components = device.light_components().await?;
-
-        let id = match &action {
-            LightAction::Status { id } | LightAction::Off { id } | LightAction::Toggle { id } => {
-                *id
-            }
-            LightAction::On { args } | LightAction::Set { args } => args.id,
-        };
-        let kind = validate_light_id(&components, id, &name)?;
-
-        match &action {
-            LightAction::Status { .. } => {
-                let status = device.light_status(kind, id).await?;
-                if json_output {
-                    json_results.push(serde_json::json!({ "device": name, "status": status }));
-                } else {
-                    if targets.len() > 1 {
-                        print!("{name}: ");
-                    }
-                    output::print_light_status(&status);
-                }
-            }
-            LightAction::On { args } => {
-                let mut params = build_light_params(
-                    kind,
-                    &name,
-                    &args.color,
-                    &args.rgb,
-                    args.brightness,
-                    args.white,
-                    args.temp,
-                )?;
-                params.on = Some(true);
-                let result = device.light_set(kind, id, &params).await?;
-                if json_output {
-                    json_results
-                        .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
-                } else {
-                    let on_label = colored_on_off(true, !json_output);
-                    let was = was_label(result.was_on, !json_output);
-                    println!("{name}: Light {id} {on_label} (was {was})");
-                }
-            }
-            LightAction::Off { .. } => {
-                let params = model::LightParams {
-                    on: Some(false),
-                    ..Default::default()
-                };
-                let result = device.light_set(kind, id, &params).await?;
-                if json_output {
-                    json_results
-                        .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
-                } else {
-                    let off_label = colored_on_off(false, !json_output);
-                    let was = was_label(result.was_on, !json_output);
-                    println!("{name}: Light {id} {off_label} (was {was})");
-                }
-            }
-            LightAction::Toggle { .. } => {
-                let result = device.light_toggle(kind, id).await?;
-                if json_output {
-                    json_results
-                        .push(serde_json::json!({ "device": name, "was_on": result.was_on }));
-                } else {
-                    let was = was_label(result.was_on, !json_output);
-                    let toggled = if output::use_color() {
-                        "TOGGLED".cyan().to_string()
-                    } else {
-                        "TOGGLED".to_string()
-                    };
-                    println!("{name}: Light {id} {toggled} (was {was})");
-                }
-            }
-            LightAction::Set { args } => {
-                let mut params = build_light_params(
-                    kind,
-                    &name,
-                    &args.color,
-                    &args.rgb,
-                    args.brightness,
-                    args.white,
-                    args.temp,
-                )?;
-                // Read and resend the current power state so `set` never toggles
-                // the light. When only color is changed this `on` value is also
-                // what satisfies the device's "at least one of on/brightness" rule.
-                let current = device.light_status(kind, id).await?;
-                params.on = Some(current.output);
-                let _ = device.light_set(kind, id, &params).await?;
-                if json_output {
-                    json_results.push(serde_json::json!({ "device": name, "id": id }));
-                } else {
-                    println!("{name}: Light {id} updated");
-                }
-            }
+        match light_member(device, &action, targets.len() > 1, json_output).await {
+            Ok(entry) => members.results.push(entry),
+            Err(e) if cli.group.is_none() => return Err(e),
+            Err(e) => members.fail(device.info(), e, json_output),
         }
     }
 
-    if json_output {
-        output::print_json_success(&json_results);
+    if matches!(action, LightAction::Status { .. }) {
+        members.finish_read(json_output);
+        Ok(())
+    } else {
+        members.finish_change(json_output)
     }
-    Ok(())
+}
+
+/// Run a `light` action on one device, returning its JSON result.
+async fn light_member(
+    device: &api::ShellyDevice,
+    action: &LightAction,
+    name_status: bool,
+    json_output: bool,
+) -> Result<serde_json::Value> {
+    let name = device.info().display_name();
+    let components = device.light_components().await?;
+
+    let id = match action {
+        LightAction::Status { id } | LightAction::Off { id } | LightAction::Toggle { id } => *id,
+        LightAction::On { args } | LightAction::Set { args } => args.id,
+    };
+    let kind = validate_light_id(&components, id, name)?;
+
+    Ok(match action {
+        LightAction::Status { .. } => {
+            let status = device.light_status(kind, id).await?;
+            if !json_output {
+                if name_status {
+                    print!("{name}: ");
+                }
+                output::print_light_status(&status);
+            }
+            serde_json::json!({ "device": name, "status": status })
+        }
+        LightAction::On { args } => {
+            let mut params = build_light_params(
+                kind,
+                name,
+                &args.color,
+                &args.rgb,
+                args.brightness,
+                args.white,
+                args.temp,
+            )?;
+            params.on = Some(true);
+            let result = device.light_set(kind, id, &params).await?;
+            if !json_output {
+                let on_label = colored_on_off(true, true);
+                let was = was_label(result.was_on, true);
+                println!("{name}: Light {id} {on_label} (was {was})");
+            }
+            serde_json::json!({ "device": name, "was_on": result.was_on })
+        }
+        LightAction::Off { .. } => {
+            let params = model::LightParams {
+                on: Some(false),
+                ..Default::default()
+            };
+            let result = device.light_set(kind, id, &params).await?;
+            if !json_output {
+                let off_label = colored_on_off(false, true);
+                let was = was_label(result.was_on, true);
+                println!("{name}: Light {id} {off_label} (was {was})");
+            }
+            serde_json::json!({ "device": name, "was_on": result.was_on })
+        }
+        LightAction::Toggle { .. } => {
+            let result = device.light_toggle(kind, id).await?;
+            if !json_output {
+                let was = was_label(result.was_on, true);
+                let toggled = if output::use_color() {
+                    "TOGGLED".cyan().to_string()
+                } else {
+                    "TOGGLED".to_string()
+                };
+                println!("{name}: Light {id} {toggled} (was {was})");
+            }
+            serde_json::json!({ "device": name, "was_on": result.was_on })
+        }
+        LightAction::Set { args } => {
+            let mut params = build_light_params(
+                kind,
+                name,
+                &args.color,
+                &args.rgb,
+                args.brightness,
+                args.white,
+                args.temp,
+            )?;
+            // Read and resend the current power state so `set` never toggles
+            // the light. When only color is changed this `on` value is also
+            // what satisfies the device's "at least one of on/brightness" rule.
+            let current = device.light_status(kind, id).await?;
+            params.on = Some(current.output);
+            let _ = device.light_set(kind, id, &params).await?;
+            if !json_output {
+                println!("{name}: Light {id} updated");
+            }
+            serde_json::json!({ "device": name, "id": id })
+        }
+    })
 }
 
 async fn cmd_power(
