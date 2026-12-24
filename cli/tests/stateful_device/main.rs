@@ -82,9 +82,13 @@ impl Setup {
     }
 
     fn spawn(&self, args: &[&str]) -> Output {
+        self.spawn_as("json", args)
+    }
+
+    fn spawn_as(&self, format: &str, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_shelly"))
             .args(args)
-            .args(["--output", "json"])
+            .args(["--output", format])
             .env_clear()
             .env("HOME", self.home.path())
             .env("XDG_CONFIG_HOME", self.home.path().join(".config"))
@@ -1170,4 +1174,14 @@ fn light_commands_reach_every_member_that_has_the_light() {
 
     let results = setup.run(&["light", "status", "-g", "lamps"]);
     assert_eq!(outcomes(results.as_array().unwrap()), expected);
+}
+
+#[test]
+fn errors_follow_an_explicit_text_output() {
+    let setup = three_devices();
+    let command = ["switch", "on", "-n", "Porch", "--id", "5"];
+    let output = setup.spawn_as("text", &command);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(stderr.starts_with("Error: switch ID 5"), "{stderr}");
 }

@@ -80,18 +80,24 @@ fn resolve_json_mode_from_args() -> bool {
         return true;
     }
 
-    // --output json or -o json means JSON mode
-    for window in args.windows(2) {
-        if (window[0] == "--output" || window[0] == "-o") && window[1] == "json" {
-            return true;
+    // An explicit --output decides, in either spelling.
+    let explicit = args.iter().enumerate().find_map(|(i, arg)| {
+        let value = match arg.as_str() {
+            "--output" | "-o" => args.get(i + 1)?.as_str(),
+            _ => arg
+                .strip_prefix("--output=")
+                .or_else(|| arg.strip_prefix("-o"))?
+                .trim_start_matches('='),
+        };
+        match value {
+            "json" => Some(true),
+            "text" => Some(false),
+            _ => None,
         }
-    }
-    if args.iter().any(|a| a == "--output=json" || a == "-o=json") {
-        return true;
-    }
+    });
 
     // Default: auto-detect by TTY
-    !std::io::stdout().is_terminal()
+    explicit.unwrap_or_else(|| !std::io::stdout().is_terminal())
 }
 
 async fn run() -> Result<()> {
