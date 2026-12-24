@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::cache;
-use crate::errors::InvalidTarget;
+use crate::errors::InvalidInput;
 use shelly_core::model::DeviceInfo;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -89,7 +89,7 @@ pub fn resolve_group(group_name: &str) -> Result<Vec<DeviceInfo>> {
     let matched = resolve_group_with_devices(group_def, &all_devices)?;
 
     if matched.is_empty() {
-        return Err(InvalidTarget(format!("group '{group_name}' matched no devices")).into());
+        return Err(InvalidInput(format!("group '{group_name}' matched no devices")).into());
     }
 
     Ok(matched)

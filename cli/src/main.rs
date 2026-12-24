@@ -269,7 +269,7 @@ async fn run() -> Result<()> {
 
 /// Refuse a target the command would not act on as given: more than one, one
 /// on a command that addresses no device, or a single device next to --all.
-fn check_target(cli: &Cli) -> Result<(), errors::InvalidTarget> {
+fn check_target(cli: &Cli) -> Result<(), errors::InvalidInput> {
     // `None` for a command that addresses no device, otherwise whether it was
     // asked for --all.
     let all = match &cli.command {
@@ -344,7 +344,7 @@ fn check_target(cli: &Cli) -> Result<(), errors::InvalidTarget> {
         ([_], _) => return Ok(()),
         (targets, _) => format!("give only one target, not {}", targets.join(" and ")),
     };
-    Err(errors::InvalidTarget(problem))
+    Err(errors::InvalidInput(problem))
 }
 
 /// Resolve target devices from --host, --name, or --group.
@@ -443,7 +443,7 @@ async fn resolve_single_target(
     let mut targets = resolve_and_probe_targets(cli, http_client, password).await?;
     match (targets.len(), targets.pop()) {
         (1, Some(device)) => Ok(device),
-        (count, _) => Err(errors::InvalidTarget(format!(
+        (count, _) => Err(errors::InvalidInput(format!(
             "this command acts on one device, but the group has {count}"
         ))
         .into()),
@@ -964,9 +964,10 @@ async fn cmd_light(
                     && params.white.is_none()
                     && params.ct.is_none()
                 {
-                    anyhow::bail!(
-                        "light set requires at least one of --color/--rgb, --brightness, --white, --temp"
-                    );
+                    return Err(errors::InvalidInput(
+                        "light set requires at least one of --color/--rgb, --brightness, --white, --temp".to_string(),
+                    )
+                    .into());
                 }
                 // Read and resend the current power state so `set` never toggles
                 // the light. When only color is changed this `on` value is also
@@ -1251,12 +1252,13 @@ fn validate_switch_id(info: &DeviceInfo, id: u8) -> Result<()> {
             Some(max) => format!("; valid IDs: 0..{max}"),
             None => String::new(),
         };
-        anyhow::bail!(
+        return Err(errors::InvalidInput(format!(
             "switch ID {id} is out of range for {} (has {num} output{s}{valid})",
             info.display_name(),
             num = info.num_outputs,
             s = if info.num_outputs == 1 { "" } else { "s" },
-        );
+        ))
+        .into());
     }
     Ok(())
 }
@@ -1268,12 +1270,13 @@ fn validate_meter_id(info: &DeviceInfo, id: u8) -> Result<()> {
             Some(max) => format!("; valid IDs: 0..{max}"),
             None => String::new(),
         };
-        anyhow::bail!(
+        return Err(errors::InvalidInput(format!(
             "meter ID {id} is out of range for {} (has {num} meter{s}{valid})",
             info.display_name(),
             num = info.num_meters,
             s = if info.num_meters == 1 { "" } else { "s" },
-        );
+        ))
+        .into());
     }
     Ok(())
 }
@@ -1292,15 +1295,32 @@ fn validate_light_id(
         return Ok(c.kind);
     }
     if components.is_empty() {
-        anyhow::bail!(
+        return Err(errors::InvalidInput(format!(
             "{device_name} has no RGB/light outputs. 'light' supports Gen2/Gen3 RGB, RGBW, CCT, and dimmable devices."
-        );
+        ))
+        .into());
     }
     let ids: Vec<String> = components.iter().map(|c| c.id.to_string()).collect();
-    anyhow::bail!(
+    Err(errors::InvalidInput(format!(
         "light ID {id} is out of range for {device_name} (valid IDs: {})",
         ids.join(", ")
-    );
+    ))
+    .into())
+}
+
+/// The color asked for by `--color` or `--rgb`.
+fn requested_rgb(
+    color: &Option<String>,
+    rgb: &Option<String>,
+) -> Result<Option<[u8; 3]>, errors::InvalidInput> {
+    let parsed = match (color, rgb) {
+        (Some(spec), _) => color::parse_color(spec),
+        (None, Some(spec)) => color::parse_rgb_triple(spec),
+        (None, None) => return Ok(None),
+    };
+    parsed
+        .map(|c| Some(c.to_array()))
+        .map_err(|e| errors::InvalidInput(e.to_string()))
 }
 
 /// Validate flags against the component kind and build params (color/brightness/
@@ -1317,38 +1337,38 @@ fn build_light_params(
     let mut params = model::LightParams::default();
 
     if (color.is_some() || rgb.is_some()) && !kind.supports_rgb() {
-        anyhow::bail!(
+        return Err(errors::InvalidInput(format!(
             "color is not supported on {device_name}'s {} output; use --brightness{}",
             kind.as_str(),
             if kind.supports_ct() { " or --temp" } else { "" }
-        );
+        ))
+        .into());
     }
     if white.is_some() && !kind.supports_white() {
-        anyhow::bail!(
+        return Err(errors::InvalidInput(format!(
             "--white is only valid for RGBW lights; {device_name} has a {} output",
             kind.as_str()
-        );
+        ))
+        .into());
     }
     if temp.is_some() && !kind.supports_ct() {
-        anyhow::bail!(
+        return Err(errors::InvalidInput(format!(
             "--temp is only valid for color-temperature (cct) lights; {device_name} has a {} output",
             kind.as_str()
-        );
+        ))
+        .into());
     }
 
-    if let Some(c) = color {
-        params.rgb = Some(color::parse_color(c)?.to_array());
-    } else if let Some(t) = rgb {
-        params.rgb = Some(color::parse_rgb_triple(t)?.to_array());
-    }
+    params.rgb = requested_rgb(color, rgb)?;
 
     if let Some(b) = brightness {
         let min = kind.brightness_min();
         if b < min || b > 100 {
-            anyhow::bail!(
+            return Err(errors::InvalidInput(format!(
                 "--brightness for {} lights must be {min}-100, got {b}",
                 kind.as_str()
-            );
+            ))
+            .into());
         }
         params.brightness = Some(b);
     }

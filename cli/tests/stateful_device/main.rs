@@ -116,6 +116,27 @@ impl Setup {
         envelope["data"].take()
     }
 
+    /// Run a command that has to fail: what it answered on stdout (null if
+    /// nothing), its exit code and its error kind.
+    fn fail(&self, args: &[&str]) -> (Value, i32, String) {
+        let output = self.exec(args);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{args:?} succeeded");
+        let last = stderr.lines().last().unwrap_or_default();
+        let error: Value =
+            serde_json::from_str(last).unwrap_or_else(|_| panic!("{args:?}: {stderr}"));
+        let answer = if output.stdout.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        (
+            answer,
+            output.status.code().unwrap(),
+            error["error"]["kind"].as_str().unwrap().to_string(),
+        )
+    }
+
     /// The commands among `commands` that were not turned down as invalid input
     /// before any device was asked anything.
     fn not_refused(&self, commands: &[&[&str]]) -> Vec<String> {
@@ -987,5 +1008,26 @@ fn listing_several_devices_names_the_ones_that_did_not_answer() {
     for command in ["schedule", "webhook"] {
         let listed = setup.run(&[command, "list", "--all"]);
         assert_eq!(listed.get("errors"), None, "{command}: {listed}");
+    }
+}
+
+#[test]
+fn a_value_the_device_cannot_take_is_invalid_input() {
+    let setup = Setup::new(
+        vec![(A, relay("Porch", false)), (B, rgbw(false))],
+        &[(A, "Porch"), (B, "Strip")],
+    );
+    for command in [
+        ["switch", "on", "-n", "Porch", "--id", "5"].as_slice(),
+        &["power", "-n", "Porch", "--id", "5"],
+        &["light", "on", "-n", "Strip", "--id", "5"],
+        &["light", "on", "-n", "Strip", "--temp", "3000"],
+        &["light", "on", "-n", "Strip", "--brightness", "0"],
+        &["light", "on", "-n", "Strip", "--color", "nope"],
+        &["light", "set", "-n", "Strip"],
+    ] {
+        let (answer, code, kind) = setup.fail(command);
+        assert_eq!((code, kind.as_str()), (1, "invalid_input"), "{command:?}");
+        assert_eq!(answer, Value::Null, "{command:?}");
     }
 }

@@ -40,17 +40,18 @@ impl std::fmt::Display for AmbiguousDevice {
 
 impl std::error::Error for AmbiguousDevice {}
 
-/// Target flags a command cannot honour as given.
+/// Flags or values a command cannot honour as given, on any device or on the
+/// one they were aimed at.
 #[derive(Debug)]
-pub struct InvalidTarget(pub String);
+pub struct InvalidInput(pub String);
 
-impl std::fmt::Display for InvalidTarget {
+impl std::fmt::Display for InvalidInput {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-impl std::error::Error for InvalidTarget {}
+impl std::error::Error for InvalidInput {}
 
 /// A restore in which at least one part of the backup could not be written.
 #[derive(Debug)]
@@ -193,10 +194,10 @@ pub fn classify_error(err: &anyhow::Error) -> CliError {
         };
     }
 
-    if let Some(target) = err.downcast_ref::<InvalidTarget>() {
+    if let Some(invalid) = err.downcast_ref::<InvalidInput>() {
         return CliError {
             kind: "invalid_input",
-            message: target.to_string(),
+            message: invalid.to_string(),
             hint: None,
             exit_code: 1,
         };
