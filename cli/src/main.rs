@@ -1590,80 +1590,62 @@ async fn cmd_firmware(
                 resolve_probed_targets(cli, http_client).await?
             };
 
-            let mut results = Vec::new();
+            let mut members = Members::default();
             for info in &infos {
                 warn_if_auth_required(info, password);
                 let device =
                     api::create_device(info.clone(), http_client.clone(), password.clone());
-                let name = info.display_name();
-
-                match device.firmware_check().await {
-                    Ok(fw) if fw.has_update => {
-                        if !json_output {
-                            eprint!("{name}: updating from {}...", fw.current_version);
-                        }
-                        match device.firmware_update().await {
-                            Ok(()) => {
-                                if json_output {
-                                    results.push(serde_json::json!({
-                                        "device": name,
-                                        "ip": info.ip.to_string(),
-                                        "status": "updating",
-                                        "from": fw.current_version,
-                                        "to": fw.stable_version,
-                                    }));
-                                } else {
-                                    eprintln!(
-                                        " update triggered (-> {})",
-                                        fw.stable_version.as_deref().unwrap_or("latest")
-                                    );
-                                }
-                            }
-                            Err(e) => {
-                                if json_output {
-                                    results.push(serde_json::json!({
-                                        "device": name,
-                                        "ip": info.ip.to_string(),
-                                        "error": e.to_string(),
-                                    }));
-                                } else {
-                                    eprintln!(" failed: {e}");
-                                }
-                            }
-                        }
-                    }
-                    Ok(_) => {
-                        if json_output {
-                            results.push(serde_json::json!({
-                                "device": name,
-                                "ip": info.ip.to_string(),
-                                "status": "up_to_date",
-                            }));
-                        } else {
-                            println!("{name}: already up to date");
-                        }
-                    }
-                    Err(e) => {
-                        if json_output {
-                            results.push(serde_json::json!({
-                                "device": name,
-                                "ip": info.ip.to_string(),
-                                "error": e.to_string(),
-                            }));
-                        } else {
-                            eprintln!("{name}: error checking firmware: {e}");
-                        }
-                    }
+                match update_firmware(&device, json_output).await {
+                    Ok(entry) => members.results.push(entry),
+                    Err(e) => members.fail(info, e, json_output),
                 }
             }
 
-            if json_output {
-                output::print_json_success(&results);
-            }
+            members.finish_change(json_output)?;
         }
     }
 
     Ok(())
+}
+
+/// Start a firmware update on one device where one is offered, returning its
+/// JSON result.
+async fn update_firmware(
+    device: &api::ShellyDevice,
+    json_output: bool,
+) -> Result<serde_json::Value> {
+    let name = device.info().display_name();
+    let ip = device.info().ip.to_string();
+    let fw = device.firmware_check().await?;
+    if !fw.has_update {
+        if !json_output {
+            println!("{name}: already up to date");
+        }
+        return Ok(serde_json::json!({ "device": name, "ip": ip, "status": "up_to_date" }));
+    }
+
+    if !json_output {
+        eprint!("{name}: updating from {}...", fw.current_version);
+    }
+    if let Err(e) = device.firmware_update().await {
+        if !json_output {
+            eprintln!(" failed");
+        }
+        return Err(e.into());
+    }
+    if !json_output {
+        eprintln!(
+            " update triggered (-> {})",
+            fw.stable_version.as_deref().unwrap_or("latest")
+        );
+    }
+    Ok(serde_json::json!({
+        "device": name,
+        "ip": ip,
+        "status": "updating",
+        "from": fw.current_version,
+        "to": fw.stable_version,
+    }))
 }
 
 async fn cmd_config(

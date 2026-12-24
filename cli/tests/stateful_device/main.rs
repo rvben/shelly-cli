@@ -1215,3 +1215,26 @@ fn errors_follow_an_explicit_text_output() {
     assert_eq!(output.status.code(), Some(1), "{stderr}");
     assert!(stderr.starts_with("Error: switch ID 5"), "{stderr}");
 }
+
+#[test]
+fn a_failed_firmware_update_fails_the_command() {
+    let offering = || {
+        let mut device = two_switches("x");
+        device["available"] = json!({ "stable": { "version": "1.1.0" } });
+        device
+    };
+    let mut dead = offering();
+    dead["down"] = json!(true);
+    let setup = Setup::new(
+        vec![(A, dead), (B, offering())],
+        &[(A, "Attic"), (B, "Boiler")],
+    );
+
+    let results = setup.partly(&["firmware", "update", "--all", "--yes"]);
+    assert_eq!(outcomes(&results), [("Attic", true), ("Boiler", false)]);
+    assert_eq!(setup.fake.device(B)["updates"], json!(["stable"]));
+
+    let (answer, code, kind) = setup.fail(&["firmware", "update", "-n", "Attic", "--yes"]);
+    assert_eq!((code, kind.as_str()), (2, "network_error"), "{answer}");
+    assert!(answer["data"][0]["error"].is_string(), "{answer}");
+}
