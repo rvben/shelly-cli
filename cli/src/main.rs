@@ -566,6 +566,16 @@ fn detect_subnet() -> Option<String> {
     Some(format!("{network_addr}/{prefix_len}"))
 }
 
+/// The subnet to scan when none was given or detected.
+fn configured_subnet(config: config::AppConfig) -> Result<String, errors::InvalidInput> {
+    config.network.subnet.ok_or_else(|| {
+        errors::InvalidInput(
+            "no local subnet could be detected; give one with --subnet, or set [network] subnet in config.toml"
+                .to_string(),
+        )
+    })
+}
+
 async fn cmd_discover(
     subnet_arg: Option<String>,
     timeout: Duration,
@@ -580,8 +590,7 @@ async fn cmd_discover(
         }
         detected
     } else {
-        let app_config = config::load_config()?;
-        app_config.network.subnet.clone()
+        configured_subnet(config::load_config()?)?
     };
 
     let subnet: ipnet::Ipv4Net = subnet_str
@@ -2508,5 +2517,23 @@ mod light_tests {
         assert_eq!(params.brightness, Some(80));
         assert_eq!(params.white, None);
         assert_eq!(params.ct, None);
+    }
+
+    #[test]
+    fn discover_scans_the_configured_subnet_when_none_is_detected() {
+        let config = toml::from_str("[network]\nsubnet = \"192.0.2.0/24\"").unwrap();
+        assert_eq!(configured_subnet(config).unwrap(), "192.0.2.0/24");
+    }
+
+    #[test]
+    fn discover_asks_for_a_subnet_it_cannot_know() {
+        let err = configured_subnet(config::AppConfig::default()).unwrap_err();
+        let classified = errors::classify_error(&err.into());
+        assert_eq!(classified.kind, "invalid_input");
+        assert!(
+            classified.message.contains("--subnet"),
+            "{}",
+            classified.message
+        );
     }
 }

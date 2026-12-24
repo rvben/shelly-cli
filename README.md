@@ -208,6 +208,17 @@ offline. When a device shows `AUTH`, press `p` to enter a replacement password
 with hidden input. The dashboard restores the normal terminal for the prompt,
 saves the credential in an owner-only config file, and resumes automatically.
 
+### Subnet
+
+`shelly discover` scans the subnet of this machine's network interface. Pass
+`--subnet` to scan another one. If no subnet can be detected, `[network] subnet`
+in the config file is used:
+
+```toml
+[network]
+subnet = "192.0.2.0/24"
+```
+
 ### Shell completions
 
 ```bash

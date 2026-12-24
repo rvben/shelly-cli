@@ -17,22 +17,11 @@ pub struct AuthConfig {
     pub password: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NetworkConfig {
-    #[serde(default = "default_subnet")]
-    pub subnet: String,
-}
-
-fn default_subnet() -> String {
-    "10.10.20.0/24".to_string()
-}
-
-impl Default for NetworkConfig {
-    fn default() -> Self {
-        Self {
-            subnet: default_subnet(),
-        }
-    }
+    /// Scanned by `discover` when no local subnet can be detected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subnet: Option<String>,
 }
 
 pub fn config_path() -> Result<PathBuf> {
@@ -137,13 +126,30 @@ mod tests {
                 password: Some("secret".into()),
             },
             network: NetworkConfig {
-                subnet: "192.0.2.0/24".into(),
+                subnet: Some("192.0.2.0/24".into()),
             },
         };
         save_config_to(&config, &path).unwrap();
         let loaded: AppConfig = toml::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         assert_eq!(loaded.auth.password.as_deref(), Some("secret"));
-        assert_eq!(loaded.network.subnet, "192.0.2.0/24");
+        assert_eq!(loaded.network.subnet.as_deref(), Some("192.0.2.0/24"));
+    }
+
+    #[test]
+    fn saving_a_password_does_not_make_up_a_subnet() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("config.toml");
+        let config = AppConfig {
+            auth: AuthConfig {
+                password: Some("secret".into()),
+            },
+            ..AppConfig::default()
+        };
+        save_config_to(&config, &path).unwrap();
+        let saved = std::fs::read_to_string(path).unwrap();
+        assert!(!saved.contains("subnet"), "{saved}");
+        let loaded: AppConfig = toml::from_str(&saved).unwrap();
+        assert_eq!(loaded.network.subnet, None);
     }
 
     #[cfg(unix)]
