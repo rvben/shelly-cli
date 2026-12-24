@@ -36,42 +36,52 @@ fn build_metadata() -> HashMap<&'static str, CommandMeta> {
             "switches" => "array",
         ]),
         meta!("switch status", mutating: false, fields: [
-            "device" => "string", "id" => "integer", "output" => "boolean",
-            "power_watts" => "number | null",
+            "device" => "string", "status" => "object | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("switch on", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("switch off", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("switch toggle", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("on", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("off", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("toggle", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("light status", mutating: false, fields: [
-            "device" => "string", "id" => "integer", "output" => "boolean",
-            "brightness" => "number | null", "rgb" => "array | null",
+            "device" => "string", "status" => "object | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("light on", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("light off", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("light toggle", mutating: true, fields: [
             "device" => "string", "was_on" => "boolean | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("light set", mutating: true, fields: [
-            "device" => "string", "id" => "integer",
+            "device" => "string", "id" => "integer | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("power", mutating: false, fields: [
             "device" => "string", "power_watts" => "number",
@@ -86,7 +96,9 @@ fn build_metadata() -> HashMap<&'static str, CommandMeta> {
             "stable" => "string | null", "beta" => "string | null",
         ]),
         meta!("firmware update", mutating: true, fields: [
-            "device" => "string", "status" => "string", "from" => "string | null",
+            "device" => "string", "status" => "string | null",
+            "from" => "string | null", "to" => "string | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("config get", mutating: false, fields: []),
         meta!("config set", mutating: true, fields: [
@@ -112,7 +124,8 @@ fn build_metadata() -> HashMap<&'static str, CommandMeta> {
             "device" => "string", "new_name" => "string",
         ]),
         meta!("reboot", mutating: true, fields: [
-            "device" => "string", "status" => "string",
+            "device" => "string", "status" => "string | null",
+            "ip" => "string | null", "error" => "string | null",
         ]),
         meta!("info", mutating: false, fields: [
             "name" => "string", "model" => "string", "generation" => "string",
@@ -313,7 +326,7 @@ fn errors_schema() -> Value {
             "kind": "partial_failure",
             "exit_code": 4,
             "retryable": false,
-            "description": "Operation completed for some devices or settings but failed for others"
+            "description": "Operation completed for some devices or settings but failed for others. A change over several devices still prints every result on stdout, with ok false and an error field on each failed device"
         },
         {
             "kind": "conflict",

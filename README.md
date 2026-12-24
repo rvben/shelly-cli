@@ -183,6 +183,13 @@ are given, when `--all` is combined with `--host` or `--name`, when the command
 addresses no device, or when `info`, `config set`, `restore` or `rename` is given
 a group that does not have exactly one device.
 
+`switch`, `light`, `on`, `off`, `toggle`, `reboot` and `firmware update` try
+every device they cover, and answer with one result per device; a failed one
+carries `error` and `ip`. If any device failed, a change exits non-zero with
+`ok` set to `false`: 4 (`partial_failure`) when others succeeded, otherwise the
+code of the first failure. Reading with `switch status` or `light status` exits 0
+and reports the failures in the results.
+
 ### Authentication
 
 For devices with authentication enabled:
@@ -222,15 +229,16 @@ Designed for scripting and AI agent use with structured, machine-readable output
 # Structured JSON output (auto-enabled when piped)
 shelly status -a | jq '.data'
 
-# Consistent envelope: {"ok": true, "data": ...} or {"ok": false, "error": {...}}
+# Success is {"ok": true, "data": ...} on stdout. An error is one JSON line,
+# the last on stderr, with a non-zero exit code
 shelly -n "nonexistent" status
-# {"ok": false, "error": {"code": "DEVICE_NOT_FOUND", "message": "..."}}
+# {"error":{"kind":"device_not_found","message":"..."}}
 
-# Machine-readable schema with types, targeting docs, and error codes
+# Machine-readable schema with types, targeting docs, and error kinds
 shelly schema
 ```
 
-Error codes: `DEVICE_NOT_FOUND`, `DEVICE_UNREACHABLE`, `AUTH_REQUIRED`, `NETWORK_ERROR`, `INVALID_INPUT`, `GROUP_NOT_FOUND`, `NO_CACHED_DEVICES`, `PARTIAL_FAILURE`.
+The error kinds and their exit codes are listed under `errors` in `shelly schema`.
 
 ## Groups Configuration
 

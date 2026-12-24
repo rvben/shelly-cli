@@ -1238,3 +1238,60 @@ fn a_failed_firmware_update_fails_the_command() {
     assert_eq!((code, kind.as_str()), (2, "network_error"), "{answer}");
     assert!(answer["data"][0]["error"].is_string(), "{answer}");
 }
+
+#[test]
+fn the_schema_declares_what_member_results_contain() {
+    let setup = group_with_a_dead_first_member();
+    let output = setup.spawn(&["schema"]);
+    let schema: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let declared = |command: &str| -> Vec<String> {
+        schema["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == command)
+            .unwrap()["output_fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let answer = |args: &[&str]| -> Vec<Value> {
+        let answer: Value = serde_json::from_slice(&setup.exec(args).stdout).unwrap();
+        answer["data"].as_array().unwrap().clone()
+    };
+
+    for (command, args) in [
+        (
+            "switch status",
+            ["switch", "status", "-g", "mix"].as_slice(),
+        ),
+        ("switch on", &["switch", "on", "-g", "mix"]),
+        ("switch off", &["switch", "off", "-g", "mix"]),
+        ("switch toggle", &["switch", "toggle", "-g", "mix"]),
+        ("on", &["on", "-g", "mix"]),
+        ("off", &["off", "-g", "mix"]),
+        ("toggle", &["toggle", "-g", "mix"]),
+        ("light status", &["light", "status", "-g", "mix"]),
+        ("light on", &["light", "on", "-g", "mix"]),
+        ("light off", &["light", "off", "-g", "mix"]),
+        ("light toggle", &["light", "toggle", "-g", "mix"]),
+        (
+            "light set",
+            &["light", "set", "-g", "mix", "--brightness", "5"],
+        ),
+        ("reboot", &["reboot", "-g", "mix", "--yes"]),
+        (
+            "firmware update",
+            &["firmware", "update", "-g", "mix", "--yes"],
+        ),
+    ] {
+        let fields = declared(command);
+        let results = answer(args);
+        assert_eq!(results.len(), 3, "{command}");
+        for key in results.iter().flat_map(|r| r.as_object().unwrap().keys()) {
+            assert!(fields.contains(key), "{command}: {key} is not declared");
+        }
+    }
+}
