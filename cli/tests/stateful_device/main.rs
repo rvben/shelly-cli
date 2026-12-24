@@ -968,11 +968,11 @@ fn group_reboot_answers_with_one_document() {
     assert_eq!((reboots(A), reboots(B), reboots(C)), (0, 1, 1));
 
     setup.fake.edit(B, |device| device["down"] = json!(true));
-    let results = setup.run(&["reboot", "-g", "outside", "--yes"]);
-    assert_eq!(results[0]["device"], "Porch", "{results}");
-    assert_eq!(results[0]["ip"], B, "{results}");
-    assert!(results[0]["error"].is_string(), "{results}");
-    assert_eq!(results[0].get("status"), None, "{results}");
+    let results = setup.partly(&["reboot", "-g", "outside", "--yes"]);
+    assert_eq!(results[0]["device"], "Porch", "{results:?}");
+    assert_eq!(results[0]["ip"], B, "{results:?}");
+    assert!(results[0]["error"].is_string(), "{results:?}");
+    assert_eq!(results[0].get("status"), None, "{results:?}");
     assert_eq!(
         results[1],
         json!({ "device": "Shed", "status": "rebooting" })
@@ -986,6 +986,12 @@ fn group_reboot_answers_with_one_document() {
     );
     let output = setup.exec(&["reboot", "-n", "Porch", "--yes"]);
     assert!(!output.status.success());
+
+    setup.fake.edit(C, |device| device["down"] = json!(true));
+    let (answer, code, kind) = setup.fail(&["reboot", "-g", "outside", "--yes"]);
+    assert_eq!((code, kind.as_str()), (2, "network_error"), "{answer}");
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(answer["data"].as_array().unwrap().len(), 2, "{answer}");
 }
 
 #[test]
@@ -1174,6 +1180,30 @@ fn light_commands_reach_every_member_that_has_the_light() {
 
     let results = setup.run(&["light", "status", "-g", "lamps"]);
     assert_eq!(outcomes(results.as_array().unwrap()), expected);
+}
+
+#[test]
+fn a_partial_failure_in_text_mode_names_the_member_and_exits_4() {
+    let setup = group_with_a_dead_first_member();
+    for command in [
+        ["switch", "on", "-g", "mix"].as_slice(),
+        &["reboot", "-g", "mix", "--yes"],
+    ] {
+        let output = setup.spawn_as("text", command);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(4), "{command:?}: {stderr}");
+        assert!(stderr.contains("Porch: error: "), "{command:?}: {stderr}");
+        assert!(
+            stderr.contains("Error: 1 of 3 devices failed"),
+            "{command:?}: {stderr}"
+        );
+        assert!(stdout.contains("Boiler"), "{command:?}: {stdout}");
+        assert!(stdout.contains("Shed"), "{command:?}: {stdout}");
+        assert!(!stdout.contains("Porch"), "{command:?}: {stdout}");
+    }
+    assert_eq!(setup.fake.device(C)["relays"], json!([true]));
+    assert_eq!(setup.fake.device(C)["reboots"], 1);
 }
 
 #[test]

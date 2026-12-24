@@ -2254,34 +2254,29 @@ async fn cmd_reboot(
 
     // A group answers with a result per member, and one member failing does not
     // keep the others from rebooting.
-    let mut results = Vec::new();
+    let mut members = Members::default();
     for device in &targets {
         let name = device.info().display_name();
         match device.reboot().await {
-            Ok(()) if json_output => {
-                results.push(serde_json::json!({ "device": name, "status": "rebooting" }));
+            Ok(()) => {
+                if !json_output {
+                    println!("Device {name} is rebooting.");
+                }
+                members
+                    .results
+                    .push(serde_json::json!({ "device": name, "status": "rebooting" }));
             }
-            Ok(()) => println!("Device {name} is rebooting."),
             Err(e) if cli.group.is_none() => return Err(e.into()),
-            Err(e) if json_output => {
-                results.push(serde_json::json!({
-                    "device": name,
-                    "ip": device.info().ip.to_string(),
-                    "error": e.to_string(),
-                }));
-            }
-            Err(e) => eprintln!("{name}: error: {e}"),
+            Err(e) => members.fail(device.info(), e.into(), json_output),
         }
     }
 
-    if json_output {
-        if cli.group.is_some() {
-            output::print_json_success(&results);
-        } else if let Some(result) = results.first() {
-            output::print_json_success(result);
-        }
+    if cli.group.is_some() {
+        return members.finish_change(json_output);
     }
-
+    if let Some(result) = members.results.first().filter(|_| json_output) {
+        output::print_json_success(result);
+    }
     Ok(())
 }
 
