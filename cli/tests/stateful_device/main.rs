@@ -1031,3 +1031,28 @@ fn a_value_the_device_cannot_take_is_invalid_input() {
         assert_eq!(answer, Value::Null, "{command:?}");
     }
 }
+
+#[test]
+fn light_arguments_no_device_could_take_are_refused_before_any_request() {
+    let setup = Setup::new(
+        vec![(A, rgbw(false)), (B, rgbw(false))],
+        &[(A, "Left"), (B, "Right")],
+    );
+    setup.run(&["group", "add", "lamps", "Left", "Right"]);
+
+    assert_eq!(
+        setup.not_refused(&[
+            &["light", "on", "-g", "lamps", "--color", "nope"],
+            &["light", "on", "-g", "lamps", "--rgb", "1,2"],
+            &["light", "on", "-g", "lamps", "--brightness", "101"],
+            &[
+                "light", "on", "-g", "lamps", "--temp", "3000", "--white", "5"
+            ],
+            &[
+                "light", "set", "-g", "lamps", "--temp", "3000", "--rgb", "1,2,3"
+            ],
+            &["light", "set", "-g", "lamps"],
+        ]),
+        Vec::<String>::new()
+    );
+}

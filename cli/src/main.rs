@@ -21,8 +21,8 @@ use owo_colors::OwoColorize;
 use shelly_core::{api, model};
 
 use cli::{
-    Cli, Command, ConfigAction, FirmwareAction, GroupAction, LightAction, ListArgs, ScheduleAction,
-    SwitchAction, WebhookAction,
+    Cli, Command, ConfigAction, FirmwareAction, GroupAction, LightAction, LightSetArgs, ListArgs,
+    ScheduleAction, SwitchAction, WebhookAction,
 };
 use model::DeviceInfo;
 use output::OutputFormat;
@@ -869,6 +869,10 @@ async fn cmd_light(
     action: LightAction,
     json_output: bool,
 ) -> Result<()> {
+    // Refused before any device is switched.
+    if let LightAction::On { args } | LightAction::Set { args } = &action {
+        check_light_args(args, matches!(action, LightAction::Set { .. }))?;
+    }
     let targets = resolve_and_probe_targets(cli, http_client, password).await?;
     let mut json_results: Vec<serde_json::Value> = Vec::new();
 
@@ -957,18 +961,6 @@ async fn cmd_light(
                     args.white,
                     args.temp,
                 )?;
-                // `on` is set below from the device's current state, so only the
-                // attribute fields are checked here: `set` must change something.
-                if params.rgb.is_none()
-                    && params.brightness.is_none()
-                    && params.white.is_none()
-                    && params.ct.is_none()
-                {
-                    return Err(errors::InvalidInput(
-                        "light set requires at least one of --color/--rgb, --brightness, --white, --temp".to_string(),
-                    )
-                    .into());
-                }
                 // Read and resend the current power state so `set` never toggles
                 // the light. When only color is changed this `on` value is also
                 // what satisfies the device's "at least one of on/brightness" rule.
@@ -1306,6 +1298,27 @@ fn validate_light_id(
         ids.join(", ")
     ))
     .into())
+}
+
+/// Refuse `light on` and `light set` values that no light of any kind accepts.
+/// What only some kinds refuse is checked per device by `build_light_params`.
+fn check_light_args(args: &LightSetArgs, is_set: bool) -> Result<(), errors::InvalidInput> {
+    let has_color = requested_rgb(&args.color, &args.rgb)?.is_some();
+    let needs_rgb = has_color || args.white.is_some();
+    let refuse = |message: &str| Err(errors::InvalidInput(message.to_string()));
+    if is_set && !needs_rgb && args.brightness.is_none() && args.temp.is_none() {
+        return refuse(
+            "light set requires at least one of --color/--rgb, --brightness, --white, --temp",
+        );
+    }
+    if needs_rgb && args.temp.is_some() {
+        return refuse("--temp cannot be combined with --color, --rgb or --white");
+    }
+    match args.brightness {
+        Some(b) if b > 100 => refuse(&format!("--brightness must be at most 100, got {b}")),
+        Some(0) if needs_rgb => refuse("--brightness for RGB/RGBW lights must be 1-100, got 0"),
+        _ => Ok(()),
+    }
 }
 
 /// The color asked for by `--color` or `--rgb`.
