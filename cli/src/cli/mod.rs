@@ -20,7 +20,7 @@ pub struct ListArgs {
     version,
     after_long_help = "\
 Examples:
-  shelly discover --subnet 192.168.1.0/24
+  shelly discover --subnet 192.0.2.0/24
   shelly on \"Kitchen Light\"
   shelly on \"Office Strip\" --id 1
   shelly status -n \"Living Room\"
@@ -72,7 +72,7 @@ pub struct Cli {
 pub enum Command {
     /// Scan network for Shelly devices
     Discover {
-        /// Subnet to scan (CIDR notation, e.g. 10.10.20.0/24)
+        /// Subnet to scan (CIDR notation, e.g. 198.51.100.0/24)
         #[arg(long)]
         subnet: Option<String>,
     },
