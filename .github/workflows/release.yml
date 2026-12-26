@@ -108,7 +108,7 @@ jobs:
           uv venv "${RUNNER_TEMP}/build-venv"
           VENV_BIN="${RUNNER_TEMP}/build-venv/bin"
           [ -d "$VENV_BIN" ] || VENV_BIN="${RUNNER_TEMP}/build-venv/Scripts"
-          VIRTUAL_ENV="${RUNNER_TEMP}/build-venv" uv pip install maturin ziglang
+          VIRTUAL_ENV="${RUNNER_TEMP}/build-venv" uv pip install maturin==1.14.1 ziglang==0.17.1
           echo "$VENV_BIN" >> "$GITHUB_PATH"
 
       - name: Build wheel and binary
@@ -153,7 +153,7 @@ jobs:
           uv venv "${RUNNER_TEMP}/build-venv"
           VENV_BIN="${RUNNER_TEMP}/build-venv/bin"
           [ -d "$VENV_BIN" ] || VENV_BIN="${RUNNER_TEMP}/build-venv/Scripts"
-          VIRTUAL_ENV="${RUNNER_TEMP}/build-venv" uv pip install maturin
+          VIRTUAL_ENV="${RUNNER_TEMP}/build-venv" uv pip install maturin==1.14.1
           echo "$VENV_BIN" >> "$GITHUB_PATH"
       - run: maturin sdist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -237,10 +237,10 @@ jobs:
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-        run: uv tool run twine upload --skip-existing --verbose artifacts/wheels/**/*.whl artifacts/sdist/*.tar.gz
+        run: uv tool run --from twine==7.0.0 twine upload --skip-existing --verbose artifacts/wheels/**/*.whl artifacts/sdist/*.tar.gz
       - name: Validate PyPI artifacts
         if: ${{ inputs.dry_run == true }}
-        run: uvx --from twine==6.2.0 twine check --strict artifacts/wheels/wheel-*/*.whl artifacts/sdist/*.tar.gz
+        run: uvx --from twine==7.0.0 twine check --strict artifacts/wheels/wheel-*/*.whl artifacts/sdist/*.tar.gz
 
   update-homebrew:
     needs: release

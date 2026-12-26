@@ -20,11 +20,11 @@ jobs:
           ref: ${{ inputs.ref }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Build source distribution
-        run: uvx maturin sdist
+        run: uvx --from maturin==1.14.1 maturin sdist
       - name: Validate source distribution
-        run: uvx --from twine twine check target/wheels/*.tar.gz
+        run: uvx --from twine==7.0.0 twine check target/wheels/*.tar.gz
       - name: Publish source distribution
         env:
           TWINE_USERNAME: __token__
           TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
-        run: uvx --from twine twine upload --skip-existing --verbose target/wheels/*.tar.gz
+        run: uvx --from twine==7.0.0 twine upload --skip-existing --verbose target/wheels/*.tar.gz
