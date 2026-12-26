@@ -1,4 +1,7 @@
-.PHONY: build release test lint fmt fmt-check check clean install release-patch release-minor release-major
+.PHONY: build release test lint fmt fmt-check check clean install release-patch release-minor release-major msrv
+
+# Minimum supported Rust version, read from Cargo.toml.
+MSRV := $(shell sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
 
 build:
 	cargo build
@@ -34,3 +37,7 @@ release-minor:
 
 release-major:
 	vership bump major
+
+# Check that the crate builds with the declared minimum supported Rust version.
+msrv:
+	cargo +$(MSRV) check --locked --workspace --all-targets
